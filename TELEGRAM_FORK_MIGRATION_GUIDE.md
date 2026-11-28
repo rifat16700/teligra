@@ -1,7 +1,7 @@
 # Telegram AI Auto-Answer Fork — Evergreen Migration & Maintenance Guide
 
 > **Purpose:** This document is a permanent blueprint for migrating all custom AI Voice/Video Call features to any **future updated official Telegram Android fork** (`DrKLO/Telegram`).  
-> Because 100% of our feature logic lives inside `TMessagesProj/src/main/java/org/telegram/custom/` and upstream files only hold **23 tiny 1–3 line pointers**, upgrading to a newer Telegram release takes minutes without rewriting core logic or touching C++/NDK (`jni/`).
+> Because 100% of our feature logic lives inside `TMessagesProj/src/main/java/org/telegram/custom/` and upstream files only hold **24 tiny 1–3 line pointers**, upgrading to a newer Telegram release takes minutes without rewriting core logic or touching C++/NDK (`jni/`).
 
 ---
 
@@ -110,7 +110,13 @@ When you fork a newer version of Telegram, apply **ONLY** these exact `// CUSTOM
         // CUSTOM_HOOK_END
 ```
 
-### 4) `TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java` (6 hooks)
+### 4) `TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java` (7 hooks)
+- **Hook G — `showIncomingNotification(...)`** right before `builder.setPriority(Notification.PRIORITY_MAX);`:
+```java
+		// CUSTOM_HOOK_START
+		org.telegram.custom.aicall.AiCallHooks.onBuildIncomingNotification(this, builder);
+		// CUSTOM_HOOK_END
+```
 - **Hook A — `startOutgoingCall()`** at top of method:
 ```java
 		// CUSTOM_HOOK_START

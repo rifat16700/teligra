@@ -73,6 +73,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     private volatile int webrtcOutputChannels = 1;
     private volatile byte[] latestOwnerMono16k = null;
     private volatile boolean sawInputTransForCurrentTurn = false;
+    private volatile boolean greetingSentForSpeaker = false;
 
     private AiCallSessionState sessionState;
     private PcmRingBuffer aiOutputBuffer;
@@ -125,6 +126,8 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (wantAi) {
             if (speakerWs == null || !speakerWs.isOpen()) {
                 startOrRestartSpeaker(apiKey);
+            } else if (speakerSetupComplete && !greetingSentForSpeaker && state.isAiActive()) {
+                triggerAutoGreeting(speakerWs);
             }
         } else {
             stopSpeakerOnly();
@@ -265,6 +268,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
 
     private void startOrRestartSpeaker(final String apiKey) {
         speakerSetupComplete = false;
+        greetingSentForSpeaker = false;
         speakerInputQueue.clear();
         if (speakerWs != null) {
             try {
@@ -424,6 +428,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             if (data.has("setupComplete")) {
                 speakerSetupComplete = true;
                 CustomLogger.i(TAG, "Direct Speaker Live ready (" + AiCallConfig.getInstance().getModelId() + ")");
+                if (sessionState != null && sessionState.isAiActive() && !greetingSentForSpeaker) {
+                    triggerAutoGreeting(speakerWs);
+                }
                 return;
             }
 
@@ -517,6 +524,31 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         } catch (Throwable t) {
             CustomLogger.e(TAG, "Error parsing speaker JSON", t);
         }
+    }
+
+    private synchronized void triggerAutoGreeting(final WebSocket ws) {
+        if (greetingSentForSpeaker || ws == null || !ws.isOpen()
+                || sessionState == null || !sessionState.isAiActive()) {
+            return;
+        }
+        greetingSentForSpeaker = true;
+        final boolean isOutgoing = sessionState.getDirection() == AiCallSessionState.CallDirection.OUTGOING;
+        new Thread(() -> {
+            try {
+                String greetPrompt = isOutgoing
+                        ? "[Outgoing call just connected. Greet politely in 1 short sentence and state your purpose from Owner Data / Outgoing Call Goal.]"
+                        : "[Incoming call just connected. Say hello naturally in 1 very short polite Bengali/Banglish sentence like a human picking up the phone.]";
+                JSONObject turn = new JSONObject()
+                        .put("role", "user")
+                        .put("parts", new JSONArray().put(new JSONObject().put("text", greetPrompt)));
+                JSONObject clientContent = new JSONObject()
+                        .put("turns", new JSONArray().put(turn))
+                        .put("turnComplete", true);
+                ws.sendText(new JSONObject().put("clientContent", clientContent).toString());
+            } catch (Throwable t) {
+                CustomLogger.w(TAG, "Auto-greeting send skipped: " + t.getMessage());
+            }
+        }, "AiGreetingThread").start();
     }
 
     private String buildSpeakerSetupJson(String modelId, String voiceName, String thinkingLevel) throws Exception {

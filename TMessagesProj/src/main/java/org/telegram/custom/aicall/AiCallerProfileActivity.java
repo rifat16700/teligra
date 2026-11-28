@@ -40,10 +40,10 @@ import java.util.Locale;
 
 /**
  * Unified per-caller AI Hub:
- * 1. "Call by AI" (Audio / Video Avatar) launch actions.
- * 2. Caller Data (manual notes + "Create / Update Caller Data" AI synthesizer).
- * 3. History Data (chronological facts extracted from past calls).
- * 4. Call History list for this caller (opens AiCallDetailActivity).
+ * 1. "Call by AI" (Audio / Video Avatar) + VIP Exemption toggle.
+ * 2. Layer 1 — Pinned Manual Rules (AI strictly obeys, never overwrites).
+ * 3. Layer 2 — Auto-Learned Profile (synthesized by AI from History Data).
+ * 4. Call History & Records for this contact.
  */
 public class AiCallerProfileActivity extends BaseFragment {
 
@@ -106,6 +106,7 @@ public class AiCallerProfileActivity extends BaseFragment {
     private void rebuildContent(final Context context) {
         rootContent.removeAllViews();
 
+        final AiCallConfig config = AiCallConfig.getInstance();
         final CallerProfileStore profileStore = CallerProfileStore.getInstance();
         final List<AiCallHistoryStore.CallRecord> allRecords = AiCallHistoryStore.loadAllRecords();
         final List<AiCallHistoryStore.CallRecord> callerRecords = new ArrayList<>();
@@ -171,41 +172,82 @@ public class AiCallerProfileActivity extends BaseFragment {
             TextView videoCallBtn = createSolidButton(context, "AI Video Call", 0xFF7C3AED, 0xFF5B21B6);
             videoCallBtn.setOnClickListener(v -> launchAiCallDialog(context, true));
             callBtnsRow.addView(videoCallBtn, LayoutHelper.createLinear(0, 42, 1f));
+
+            boolean isVip = config.isVipUser(peerUserId);
+            TextView vipPill = createPillButton(context,
+                    isVip ? "★ VIP Contact (AI Skips Auto-Answer)" : "☆ Mark as VIP (Skip Auto-Answer)",
+                    isVip ? 0xFFF59E0B : 0xFF64748B);
+            vipPill.setOnClickListener(v -> {
+                boolean next = !config.isVipUser(peerUserId);
+                config.setVipUser(peerUserId, next);
+                BulletinFactory.of(this).createSimpleBulletin(
+                        R.raw.contact_check,
+                        next ? "Marked VIP — AI won't auto-answer in Except-VIP mode" : "Removed VIP mark").show();
+                rebuildContent(context);
+            });
+            heroCard.addView(vipPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 10, 0, 0));
         }
 
         rootContent.addView(heroCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
-        // --- 2. Caller Data Card + Create / Update Caller Data ---
-        LinearLayout callerDataCard = createCard(context);
-        callerDataCard.setOrientation(LinearLayout.VERTICAL);
+        // --- 2. Layer 1: Pinned Manual Rules (AI Never Overwrites) ---
+        LinearLayout pinnedCard = createCard(context);
+        pinnedCard.setOrientation(LinearLayout.VERTICAL);
 
-        HeaderCell cdHeader = new HeaderCell(context);
-        cdHeader.setText("Caller Data (AI Instructions & Profile)");
-        callerDataCard.addView(cdHeader);
+        HeaderCell pinHeader = new HeaderCell(context);
+        pinHeader.setText("Pinned Rules (Manual · AI Never Overwrites)");
+        pinnedCard.addView(pinHeader);
 
-        final String existingData = profileStore.getCallerData(peerUserId);
-        final TextView callerDataTv = new TextView(context);
-        callerDataTv.setText(existingData.isEmpty()
-                ? "Not set yet. Add instructions manually or click \"Create / Update Caller Data\" to synthesize from past call history."
-                : existingData);
-        callerDataTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
-        callerDataTv.setTextColor(existingData.isEmpty()
+        final String pinnedRules = profileStore.getCallerData(peerUserId);
+        TextView pinnedTv = new TextView(context);
+        pinnedTv.setText(pinnedRules.isEmpty()
+                ? "No strict manual rules yet. Add rules AI must always follow for this caller."
+                : pinnedRules);
+        pinnedTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        pinnedTv.setTextColor(pinnedRules.isEmpty()
                 ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)
                 : Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        callerDataTv.setLineSpacing(AndroidUtilities.dp(3.5f), 1f);
-        callerDataTv.setTextIsSelectable(true);
-        callerDataTv.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18), AndroidUtilities.dp(12));
-        callerDataCard.addView(callerDataTv);
+        pinnedTv.setLineSpacing(AndroidUtilities.dp(3.5f), 1f);
+        pinnedTv.setTextIsSelectable(true);
+        pinnedTv.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18), AndroidUtilities.dp(10));
+        pinnedCard.addView(pinnedTv);
 
-        LinearLayout cdBtnsRow = new LinearLayout(context);
-        cdBtnsRow.setOrientation(LinearLayout.HORIZONTAL);
-        cdBtnsRow.setPadding(AndroidUtilities.dp(18), 0, AndroidUtilities.dp(18), AndroidUtilities.dp(14));
+        LinearLayout pinBtnRow = new LinearLayout(context);
+        pinBtnRow.setPadding(AndroidUtilities.dp(18), 0, AndroidUtilities.dp(18), AndroidUtilities.dp(14));
+        TextView editPinnedBtn = createPillButton(context, "Edit Pinned Rules", 0xFF2AABEE);
+        editPinnedBtn.setOnClickListener(v -> showEditCallerDataDialog(context));
+        pinBtnRow.addView(editPinnedBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
+        pinnedCard.addView(pinBtnRow);
 
-        TextView editBtn = createPillButton(context, "Edit", 0xFF2AABEE);
-        editBtn.setOnClickListener(v -> showEditCallerDataDialog(context));
-        cdBtnsRow.addView(editBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 10, 0));
+        rootContent.addView(pinnedCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
-        final TextView mergeBtn = createPillButton(context, "Create / Update Caller Data", 0xFF10B981);
+        // --- 3. Layer 2: Auto-Learned Profile (Synthesized from History Data) ---
+        LinearLayout autoCard = createCard(context);
+        autoCard.setOrientation(LinearLayout.VERTICAL);
+
+        HeaderCell autoHeader = new HeaderCell(context);
+        autoHeader.setText("Auto-Learned Profile (Updated After Calls)");
+        autoCard.addView(autoHeader);
+
+        final String autoProfile = profileStore.getAutoProfile(peerUserId);
+        TextView autoTv = new TextView(context);
+        autoTv.setText(autoProfile.isEmpty()
+                ? "Empty yet. After calls finish (or when you click Update), AI extracts schedules & facts from History Data here without touching Pinned Rules."
+                : autoProfile);
+        autoTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        autoTv.setTextColor(autoProfile.isEmpty()
+                ? Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)
+                : Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        autoTv.setLineSpacing(AndroidUtilities.dp(3.5f), 1f);
+        autoTv.setTextIsSelectable(true);
+        autoTv.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18), AndroidUtilities.dp(10));
+        autoCard.addView(autoTv);
+
+        LinearLayout autoBtnsRow = new LinearLayout(context);
+        autoBtnsRow.setOrientation(LinearLayout.HORIZONTAL);
+        autoBtnsRow.setPadding(AndroidUtilities.dp(18), 0, AndroidUtilities.dp(18), AndroidUtilities.dp(14));
+
+        final TextView mergeBtn = createPillButton(context, "Create / Update Now", 0xFF10B981);
         mergeBtn.setOnClickListener(v -> {
             if (peerUserId == 0L) {
                 BulletinFactory.of(this).createErrorBulletin("Caller ID unavailable for this record").show();
@@ -215,22 +257,32 @@ public class AiCallerProfileActivity extends BaseFragment {
             mergeBtn.setText("Updating with AI...");
             PostCallSummaryGenerator.mergeCallerDataWithAiAsync(peerUserId, peerName, (merged, usedAi) -> {
                 mergeBtn.setEnabled(true);
-                mergeBtn.setText("Create / Update Caller Data");
+                mergeBtn.setText("Create / Update Now");
                 if (!merged.isEmpty()) {
                     BulletinFactory.of(this).createSimpleBulletin(
                             R.raw.contact_check,
-                            usedAi ? "Caller Data updated cleanly!" : "Saved local Caller Data update").show();
+                            usedAi ? "Auto-Learned Profile updated!" : "Saved local profile merge").show();
                     rebuildContent(context);
                 } else {
-                    BulletinFactory.of(this).createErrorBulletin("No history facts available yet to build Caller Data").show();
+                    BulletinFactory.of(this).createErrorBulletin("No history facts available yet").show();
                 }
             });
         });
-        cdBtnsRow.addView(mergeBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36));
-        callerDataCard.addView(cdBtnsRow);
-        rootContent.addView(callerDataCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        autoBtnsRow.addView(mergeBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 8, 0));
 
-        // --- 3. History Data (Learned Call Facts) ---
+        if (!autoProfile.isEmpty()) {
+            TextView clearAutoBtn = createPillButton(context, "Clear Auto Profile", 0xFFEF4444);
+            clearAutoBtn.setOnClickListener(v -> {
+                profileStore.setAutoProfile(peerUserId, "");
+                rebuildContent(context);
+            });
+            autoBtnsRow.addView(clearAutoBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
+        }
+
+        autoCard.addView(autoBtnsRow);
+        rootContent.addView(autoCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+
+        // --- 4. History Data (Learned Call Facts) ---
         LinearLayout historyDataCard = createCard(context);
         historyDataCard.setOrientation(LinearLayout.VERTICAL);
 
@@ -241,7 +293,7 @@ public class AiCallerProfileActivity extends BaseFragment {
         List<CallerProfileStore.HistoryNote> notes = profileStore.getHistoryNotes(peerUserId);
         if (notes.isEmpty()) {
             TextView emptyNotes = new TextView(context);
-            emptyNotes.setText("No learned facts yet. After every call, key facts (schedule, work hours, topics) will automatically accumulate here.");
+            emptyNotes.setText("No learned facts yet. Key facts from calls accumulate here automatically.");
             emptyNotes.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             emptyNotes.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             emptyNotes.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18), AndroidUtilities.dp(14));
@@ -273,7 +325,7 @@ public class AiCallerProfileActivity extends BaseFragment {
         }
         rootContent.addView(historyDataCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
-        // --- 4. All Calls With This Contact ---
+        // --- 5. All Calls With This Contact ---
         LinearLayout callsCard = createCard(context);
         callsCard.setOrientation(LinearLayout.VERTICAL);
 
@@ -389,7 +441,7 @@ public class AiCallerProfileActivity extends BaseFragment {
         input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
         input.setHintColor(Theme.getColor(Theme.key_dialogTextHint));
-        input.setHint("e.g. Works 9am-6pm, close friend, speak casually in Banglish");
+        input.setHint("Strict rules AI must follow for this caller (never overwritten by AI)");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         input.setMinLines(4);
         input.setMaxLines(8);
@@ -401,12 +453,12 @@ public class AiCallerProfileActivity extends BaseFragment {
         box.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         AlertDialog.Builder b = new AlertDialog.Builder(context);
-        b.setTitle("Edit Caller Data · " + peerName);
+        b.setTitle("Edit Pinned Rules · " + peerName);
         b.setView(box);
         b.setPositiveButton("Save", (d, w) -> {
             String val = input.getText() != null ? input.getText().toString().trim() : "";
             CallerProfileStore.getInstance().setCallerData(peerUserId, val);
-            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Caller data saved").show();
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Pinned rules saved").show();
             rebuildContent(context);
         });
         b.setNegativeButton("Cancel", null);

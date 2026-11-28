@@ -19,6 +19,7 @@ import java.util.List;
 public final class CallerProfileStore {
     private static final String PREFS_NAME = "custom_ai_caller_profiles";
     private static final String KEY_CALLER_DATA_PREFIX = "caller_data_";
+    private static final String KEY_AUTO_PROFILE_PREFIX = "auto_profile_";
     private static final String KEY_ROLLING_MEMORY_PREFIX = "rolling_mem_";
     private static final String KEY_HISTORY_LIST_PREFIX = "history_list_";
     private static final int MAX_ROLLING_MEMORY_CHARS = 320;
@@ -59,6 +60,16 @@ public final class CallerProfileStore {
     public void setCallerData(long userId, String data) {
         if (userId == 0L) return;
         prefs.edit().putString(KEY_CALLER_DATA_PREFIX + userId, data == null ? "" : data.trim()).apply();
+    }
+
+    public String getAutoProfile(long userId) {
+        if (userId == 0L) return "";
+        return prefs.getString(KEY_AUTO_PROFILE_PREFIX + userId, "");
+    }
+
+    public void setAutoProfile(long userId, String autoProfile) {
+        if (userId == 0L) return;
+        prefs.edit().putString(KEY_AUTO_PROFILE_PREFIX + userId, autoProfile == null ? "" : autoProfile.trim()).apply();
     }
 
     public String getRollingMemory(long userId) {

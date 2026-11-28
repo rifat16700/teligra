@@ -5446,6 +5446,9 @@ public class VoIPService extends Service implements SensorEventListener, AudioMa
 			((SpannableString) answerTitle).setSpan(new ForegroundColorSpan(0xFF00AA00), 0, answerTitle.length(), 0);
 		}
 		PendingIntent answerPendingIntent = PendingIntent.getBroadcast(this, 0, answerIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_CANCEL_CURRENT);
+		// CUSTOM_HOOK_START
+		org.telegram.custom.aicall.AiCallHooks.onBuildIncomingNotification(this, builder);
+		// CUSTOM_HOOK_END
 		builder.setPriority(Notification.PRIORITY_MAX);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
 			builder.setShowWhen(false);

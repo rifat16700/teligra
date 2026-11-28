@@ -121,7 +121,6 @@ public final class PostCallSummaryGenerator {
             int account,
             long callId,
             boolean uploadToSavedMessages) {
-        transcribeWavToChatEntriesIfNeeded(record);
         SummaryResult result = generateWithSelectedAiOrFallback(record, aiPhaseSummaries, ownerPhaseSummaries);
         record.detailedSummary = result.textSummary;
         record.summaryAudioFilePath = result.voiceWavPath;
@@ -133,14 +132,18 @@ public final class PostCallSummaryGenerator {
             store.appendHistoryNote(record.peerUserId, record.serialId, record.startedAtMs, result.rollingMemory);
 
             if (result.aiSucceeded) {
-                String oldCallerData = store.getCallerData(record.peerUserId);
+                String oldAutoProfile = store.getAutoProfile(record.peerUserId);
+                String pinnedRules = store.getCallerData(record.peerUserId);
                 List<CallerProfileStore.HistoryNote> history = store.getHistoryNotes(record.peerUserId);
-                String merged = mergeCallerDataWithAi(record.peerUserId, record.peerName, oldCallerData, history);
+                String merged = mergeCallerDataWithAi(record.peerUserId, record.peerName,
+                        oldAutoProfile, pinnedRules, history);
                 if (!merged.isEmpty()) {
-                    store.setCallerData(record.peerUserId, merged);
+                    store.setAutoProfile(record.peerUserId, merged);
                 }
             }
         }
+
+        extractOwnerStatusUpdateIfNeeded(record);
 
         if (result.aiSucceeded || record.messages == null || record.messages.isEmpty()) {
             deletePendingJob(record.serialId);
@@ -171,12 +174,13 @@ public final class PostCallSummaryGenerator {
             final MergeCallback callback) {
         new Thread(() -> {
             CallerProfileStore store = CallerProfileStore.getInstance();
-            String oldData = store.getCallerData(userId);
+            String oldAuto = store.getAutoProfile(userId);
+            String pinned = store.getCallerData(userId);
             List<CallerProfileStore.HistoryNote> notes = store.getHistoryNotes(userId);
-            String merged = mergeCallerDataWithAi(userId, peerName, oldData, notes);
+            String merged = mergeCallerDataWithAi(userId, peerName, oldAuto, pinned, notes);
             final boolean ok = !merged.isEmpty();
             if (ok) {
-                store.setCallerData(userId, merged);
+                store.setAutoProfile(userId, merged);
             }
             if (callback != null) {
                 AndroidUtilities.runOnUIThread(() -> callback.onComplete(merged, ok));
@@ -189,16 +193,26 @@ public final class PostCallSummaryGenerator {
             String peerName,
             String oldCallerData,
             List<CallerProfileStore.HistoryNote> historyNotes) {
+        return mergeCallerDataWithAi(userId, peerName, oldCallerData, "", historyNotes);
+    }
+
+    public static String mergeCallerDataWithAi(
+            long userId,
+            String peerName,
+            String oldAutoProfile,
+            String pinnedManualRules,
+            List<CallerProfileStore.HistoryNote> historyNotes) {
         String apiKey = AiCallConfig.getInstance().getApiKey();
         if (historyNotes == null) {
             historyNotes = new ArrayList<>();
         }
-        String existing = oldCallerData != null ? oldCallerData.trim() : "";
-        if (existing.isEmpty() && historyNotes.isEmpty()) {
+        String existingAuto = oldAutoProfile != null ? oldAutoProfile.trim() : "";
+        String pinned = pinnedManualRules != null ? pinnedManualRules.trim() : "";
+        if (existingAuto.isEmpty() && historyNotes.isEmpty()) {
             return "";
         }
         if (apiKey.isEmpty() || !ApplicationLoader.isNetworkOnline()) {
-            return buildLocalMergedCallerData(existing, historyNotes);
+            return buildLocalMergedCallerData(existingAuto, historyNotes);
         }
 
         HttpURLConnection conn = null;
@@ -213,13 +227,16 @@ public final class PostCallSummaryGenerator {
             conn.setDoOutput(true);
 
             StringBuilder prompt = new StringBuilder();
-            prompt.append("Update and synthesize a concise persistent Caller Profile for upcoming AI phone calls with ")
+            prompt.append("Update and synthesize a concise Auto-Learned Caller Profile for upcoming AI phone calls with ")
                     .append(peerName != null && !peerName.isEmpty() ? peerName : "this contact").append(".\n");
             prompt.append("Rules:\n");
-            prompt.append("- Merge Old Caller Data with any stable new facts from History Data (relationship, work hours/schedule, preferences, agreements, ongoing topics).\n");
-            prompt.append("- Keep only useful, non-redundant facts so AI remembers them and never asks the same things again.\n");
-            prompt.append("- Keep it brief (max 6 bullet points or ~450 chars) in clean Bengali/English matching the input.\n\n");
-            prompt.append("[Old Caller Data]\n").append(existing.isEmpty() ? "(None)" : existing).append("\n\n");
+            prompt.append("- Merge Previous Auto-Learned Facts with new stable facts from Call History (work hours/schedule, role, preferences, ongoing topics).\n");
+            prompt.append("- Do NOT duplicate Pinned Manual Rules (they are injected separately).\n");
+            prompt.append("- Keep it brief (max 5 bullet points or ~400 chars) in clean Bengali/English matching the input.\n\n");
+            if (!pinned.isEmpty()) {
+                prompt.append("[Pinned Manual Rules (Read-Only Reference)]\n").append(pinned).append("\n\n");
+            }
+            prompt.append("[Previous Auto-Learned Profile]\n").append(existingAuto.isEmpty() ? "(None)" : existingAuto).append("\n\n");
             prompt.append("[Call History Facts (Newest First)]\n");
             int limit = Math.min(historyNotes.size(), 10);
             for (int i = 0; i < limit; i++) {
@@ -266,71 +283,57 @@ public final class PostCallSummaryGenerator {
                 conn.disconnect();
             }
         }
-        return buildLocalMergedCallerData(existing, historyNotes);
+        return buildLocalMergedCallerData(existingAuto, historyNotes);
     }
 
-    private static void transcribeWavToChatEntriesIfNeeded(AiCallHistoryStore.CallRecord record) {
-        if (record == null || record.audioFilePath == null || record.audioFilePath.isEmpty()) {
+    private static void extractOwnerStatusUpdateIfNeeded(AiCallHistoryStore.CallRecord record) {
+        if (record == null || record.messages == null || record.messages.isEmpty()) {
+            return;
+        }
+        boolean hasOwnerTurn = false;
+        StringBuilder ownerContext = new StringBuilder();
+        for (CallContextMemory.ChatEntry e : record.messages) {
+            if ("OWNER".equals(e.role)) {
+                hasOwnerTurn = true;
+            }
+            if (!"SYSTEM".equals(e.role)) {
+                ownerContext.append("[").append(e.role).append("]: ").append(e.text).append("\n");
+            }
+        }
+        if (!hasOwnerTurn) {
             return;
         }
         String apiKey = AiCallConfig.getInstance().getApiKey();
         if (apiKey.isEmpty() || !ApplicationLoader.isNetworkOnline()) {
             return;
         }
-        File wavFile = new File(record.audioFilePath);
-        if (!wavFile.exists() || wavFile.length() < 16000L) {
-            return;
-        }
-
-        int speechEntries = 0;
-        boolean hasAiEntry = false;
-        if (record.messages != null) {
-            for (CallContextMemory.ChatEntry e : record.messages) {
-                if ("SYSTEM".equals(e.role)) continue;
-                speechEntries++;
-                if ("AI".equals(e.role)) hasAiEntry = true;
-            }
-        }
-        boolean needsFullRecovery = (speechEntries < 2) || !hasAiEntry || record.handoverCount > 0;
-        if (!needsFullRecovery) {
-            return;
-        }
 
         HttpURLConnection conn = null;
         try {
-            byte[] wav16k = loadWavDownsampled16k(wavFile, 12 * 1024 * 1024);
-            if (wav16k == null || wav16k.length <= 44) {
-                return;
-            }
-
             String urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="
                     + URLEncoder.encode(apiKey, "UTF-8");
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(35000);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(14000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setDoOutput(true);
 
-            String prompt = "Transcribe EVERY spoken turn in this phone call recording accurately in the exact spoken language (Bengali script, Banglish, or English). "
-                    + "Output ONLY a valid JSON array with no markdown: "
-                    + "[{\"role\":\"CALLER\"|\"OWNER\"|\"AI\",\"text\":\"...\"}]. "
-                    + "Caller name is " + (record.peerName != null ? record.peerName : "Caller") + ". "
-                    + "If no intelligible speech exists, return [].";
-
-            JSONArray parts = new JSONArray();
-            parts.put(new JSONObject().put("text", prompt));
-            parts.put(new JSONObject().put("inlineData", new JSONObject()
-                    .put("mimeType", "audio/wav")
-                    .put("data", Base64.encodeToString(wav16k, Base64.NO_WRAP))));
+            String prompt = "Inspect this phone call transcript where the Owner spoke directly. Did the Owner mention:\n"
+                    + "1. A TEMPORARY availability/schedule for today/tomorrow (e.g., 'busy until 7pm', 'in a meeting for 2 hours', 'free at night')?\n"
+                    + "2. A PERMANENT business/personal policy or price/address/schedule update worth adding to Owner Data?\n"
+                    + "Reply ONLY with valid JSON (no markdown): "
+                    + "{\"temp_status\":\"\",\"hours\":4,\"perm_suggestion\":\"\"}. "
+                    + "Leave fields empty strings if none found.\n\n"
+                    + "Transcript:\n" + ownerContext;
 
             JSONObject body = new JSONObject();
-            body.put("contents", new JSONArray().put(new JSONObject().put("parts", parts)));
+            body.put("contents", new JSONArray().put(new JSONObject().put("parts",
+                    new JSONArray().put(new JSONObject().put("text", prompt)))));
 
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
-
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
                 StringBuilder resp = new StringBuilder();
@@ -344,103 +347,36 @@ public final class PostCallSummaryGenerator {
                 JSONArray candidates = json.optJSONArray("candidates");
                 if (candidates != null && candidates.length() > 0) {
                     JSONObject content = candidates.optJSONObject(0).optJSONObject("content");
-                    JSONArray outParts = content != null ? content.optJSONArray("parts") : null;
-                    if (outParts != null && outParts.length() > 0) {
-                        String raw = outParts.optJSONObject(0).optString("text", "").trim();
-                        int startIdx = raw.indexOf('[');
-                        int endIdx = raw.lastIndexOf(']');
-                        if (startIdx >= 0 && endIdx > startIdx) {
-                            JSONArray turns = new JSONArray(raw.substring(startIdx, endIdx + 1));
-                            if (turns.length() > 0) {
-                                List<CallContextMemory.ChatEntry> recovered = new ArrayList<>();
-                                long baseTs = record.startedAtMs > 0L ? record.startedAtMs : System.currentTimeMillis();
-                                for (int i = 0; i < turns.length(); i++) {
-                                    JSONObject tObj = turns.optJSONObject(i);
-                                    if (tObj == null) continue;
-                                    String r = tObj.optString("role", "CALLER").toUpperCase();
-                                    if (!"CALLER".equals(r) && !"OWNER".equals(r) && !"AI".equals(r)) {
-                                        r = "CALLER";
-                                    }
-                                    String txt = tObj.optString("text", "").trim();
-                                    if (!txt.isEmpty()) {
-                                        recovered.add(new CallContextMemory.ChatEntry(r, txt, baseTs + (i * 1500L)));
-                                    }
-                                }
-                                if (!recovered.isEmpty()) {
-                                    record.messages = recovered;
-                                    CustomLogger.i(TAG, "Recovered " + recovered.size() + " full-call transcript turns from WAV.");
-                                }
+                    JSONArray parts = content != null ? content.optJSONArray("parts") : null;
+                    if (parts != null && parts.length() > 0) {
+                        String raw = parts.optJSONObject(0).optString("text", "").trim();
+                        int s = raw.indexOf('{');
+                        int e = raw.lastIndexOf('}');
+                        if (s >= 0 && e > s) {
+                            JSONObject out = new JSONObject(raw.substring(s, e + 1));
+                            AiCallConfig cfg = AiCallConfig.getInstance();
+                            String temp = out.optString("temp_status", "").trim();
+                            int hours = out.optInt("hours", 4);
+                            if (!temp.isEmpty()) {
+                                long durMs = Math.max(1, Math.min(24, hours)) * 3600_000L;
+                                cfg.setLiveOwnerStatus(temp, durMs);
+                                CustomLogger.i(TAG, "Auto-updated Live Owner Status (" + hours + "h): " + temp);
+                            }
+                            String perm = out.optString("perm_suggestion", "").trim();
+                            if (!perm.isEmpty()) {
+                                cfg.setPendingOwnerSuggestion(perm);
+                                CustomLogger.i(TAG, "Saved pending Owner Data suggestion: " + perm);
                             }
                         }
                     }
                 }
             }
         } catch (Throwable t) {
-            CustomLogger.e(TAG, "Post-call WAV transcript recovery failed; keeping live transcript", t);
+            CustomLogger.w(TAG, "Owner status extraction skipped: " + t.getMessage());
         } finally {
             if (conn != null) {
                 conn.disconnect();
             }
-        }
-    }
-
-    private static byte[] loadWavDownsampled16k(File wavFile, int maxOutBytes) {
-        try (FileInputStream fis = new FileInputStream(wavFile)) {
-            byte[] hdr = new byte[44];
-            if (fis.read(hdr) < 44) return null;
-            int srcRate = ((hdr[24] & 0xFF))
-                    | ((hdr[25] & 0xFF) << 8)
-                    | ((hdr[26] & 0xFF) << 16)
-                    | ((hdr[27] & 0xFF) << 24);
-            if (srcRate <= 0) srcRate = 48000;
-
-            ByteArrayOutputStream pcmAll = new ByteArrayOutputStream();
-            byte[] buf = new byte[16384];
-            int n;
-            while ((n = fis.read(buf)) > 0) {
-                pcmAll.write(buf, 0, n);
-                if (pcmAll.size() > 42 * 1024 * 1024) break;
-            }
-            byte[] srcPcm = pcmAll.toByteArray();
-            byte[] pcm16k = PcmResampler.resampleMono(srcPcm, srcPcm.length, srcRate, 16000);
-            if (pcm16k.length <= 320 || pcm16k.length + 44 > maxOutBytes) {
-                return null;
-            }
-
-            int dataLen = pcm16k.length;
-            int totalDataLen = dataLen + 36;
-            int byteRate = 16000 * 2;
-            byte[] out = new byte[44 + dataLen];
-            out[0] = 'R'; out[1] = 'I'; out[2] = 'F'; out[3] = 'F';
-            out[4] = (byte) (totalDataLen & 0xFF);
-            out[5] = (byte) ((totalDataLen >> 8) & 0xFF);
-            out[6] = (byte) ((totalDataLen >> 16) & 0xFF);
-            out[7] = (byte) ((totalDataLen >> 24) & 0xFF);
-            out[8] = 'W'; out[9] = 'A'; out[10] = 'V'; out[11] = 'E';
-            out[12] = 'f'; out[13] = 'm'; out[14] = 't'; out[15] = ' ';
-            out[16] = 16;
-            out[20] = 1;
-            out[22] = 1;
-            out[24] = (byte) (16000 & 0xFF);
-            out[25] = (byte) ((16000 >> 8) & 0xFF);
-            out[26] = (byte) ((16000 >> 16) & 0xFF);
-            out[27] = (byte) ((16000 >> 24) & 0xFF);
-            out[28] = (byte) (byteRate & 0xFF);
-            out[29] = (byte) ((byteRate >> 8) & 0xFF);
-            out[30] = (byte) ((byteRate >> 16) & 0xFF);
-            out[31] = (byte) ((byteRate >> 24) & 0xFF);
-            out[32] = 2;
-            out[34] = 16;
-            out[36] = 'd'; out[37] = 'a'; out[38] = 't'; out[39] = 'a';
-            out[40] = (byte) (dataLen & 0xFF);
-            out[41] = (byte) ((dataLen >> 8) & 0xFF);
-            out[42] = (byte) ((dataLen >> 16) & 0xFF);
-            out[43] = (byte) ((dataLen >> 24) & 0xFF);
-            System.arraycopy(pcm16k, 0, out, 44, dataLen);
-            return out;
-        } catch (Throwable t) {
-            CustomLogger.e(TAG, "Failed preparing 16k WAV for transcript recovery", t);
-            return null;
         }
     }
 

@@ -22,6 +22,8 @@ public final class AiCallActionBus {
     public static final String ACTION_SEND_RECORDING_TO_SAVED_MESSAGES = "org.telegram.custom.aicall.ACTION_SEND_RECORDING_TO_SAVED_MESSAGES";
     public static final String ACTION_OPEN_CHAT_UI = "org.telegram.custom.aicall.ACTION_OPEN_CHAT_UI";
     public static final String ACTION_END_CALL = "org.telegram.custom.aicall.ACTION_END_CALL";
+    public static final String ACTION_ANSWER_WITH_AI = "org.telegram.custom.aicall.ACTION_ANSWER_WITH_AI";
+    public static final String ACTION_CANCEL_AUTO_ANSWER = "org.telegram.custom.aicall.ACTION_CANCEL_AUTO_ANSWER";
 
     public static final String EXTRA_ENABLED = "enabled";
     public static final String EXTRA_CALL_ID = "call_id";

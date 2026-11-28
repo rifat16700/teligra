@@ -2,8 +2,8 @@
 
 **Purpose**: Track every hook location for disaster recovery after upstream rebase.
 
-**Last Updated**: 2026-11-28
-**Total Hooks**: 22
+**Last Updated**: 2026-11-29
+**Total Hooks**: 23
 
 ---
 
@@ -33,6 +33,7 @@
 | 20 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | createActionBarMenu | `org.telegram.custom.aicall.AiCallHooks.onProfileMenuCreated(user, otherItem);` | feature/ai-auto-answer | ✅ Active |
 | 21 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | onItemClick | `if (org.telegram.custom.aicall.AiCallHooks.onProfileMenuItemClick(ProfileActivity.this, getMessagesController().getUser(userId), id)) return;` | feature/ai-auto-answer | ✅ Active |
 | 22 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | phoneRow onClick | `org.telegram.custom.aicall.AiCallHooks.onProfilePhoneOptions(ProfileActivity.this, user, o);` | feature/ai-auto-answer | ✅ Active |
+| 23 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java | VoIPService | showIncomingNotification | `org.telegram.custom.aicall.AiCallHooks.onBuildIncomingNotification(this, builder);` | feature/ai-auto-answer | ✅ Active |
 
 ---
 

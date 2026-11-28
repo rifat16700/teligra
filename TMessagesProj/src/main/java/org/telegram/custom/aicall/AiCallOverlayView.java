@@ -26,9 +26,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Native Telegram VoIP + Live Chat Call Overlay.
- * Matches Telegram's dark VoIP gradient canvas, authentic asymmetric chat bubbles,
- * compact floating minimize pill, and circular VoIP bottom dock controls.
+ * 4-State Smart Native Telegram VoIP + Live Chat Call Overlay:
+ * - IDLE: Hidden.
+ * - RINGING_TIMER: Compact top action banner ("AI answers in Xs [AI Now] [Cancel]" or
+ *   "Don't want to talk? [Answer with AI]") leaving native Accept/Decline buttons clickable.
+ * - AI_HANDLING: Full-screen dark Telegram VoIP Chat Overlay with live chat bubbles & circular dock.
+ * - OWNER_HANDLING: Starts minimized as a compact floating pill ("You · 00:12 · Hand to AI") so
+ *   native Speaker / Mute / Bluetooth / Video controls remain unobstructed.
  */
 public final class AiCallOverlayView extends FrameLayout implements CallContextMemory.ChatUpdateListener {
 
@@ -43,47 +47,39 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
     private LinearLayout expandedContainer;
     private LinearLayout minimizedPill;
+    private LinearLayout ringingBanner;
+    private TextView ringingTitleView;
+    private TextView ringingPrimaryBtn;
+    private TextView ringingCancelBtn;
+
     private TextView avatarView;
     private TextView peerTitleView;
     private View statusDotView;
     private TextView statusTimerView;
     private TextView miniDotView;
     private TextView miniLabelView;
+    private TextView miniActionBtn;
 
     private ScrollView chatScrollView;
     private LinearLayout chatMessagesContainer;
 
     private FrameLayout listenBtnCircle;
-    private ImageView listenIcon;
     private TextView listenLabel;
 
     private FrameLayout handoverBtnCircle;
-    private ImageView handoverIcon;
     private TextView handoverLabel;
 
     private FrameLayout endBtnCircle;
-    private TextView endLabel;
 
     private boolean isMinimized = false;
+    private AiCallSessionState.Mode lastObservedMode = AiCallSessionState.Mode.IDLE;
 
     private final Runnable stateWatcherRunnable = new Runnable() {
         @Override
         public void run() {
-            AiCallSessionState state = AiCallController.getInstance().getState();
-            boolean shouldShow = state != null && state.getMode() != AiCallSessionState.Mode.IDLE;
-            if (shouldShow) {
-                if (getVisibility() != VISIBLE) {
-                    showOverlay();
-                } else {
-                    refreshHeaderAndControls();
-                }
-            } else {
-                if (getVisibility() == VISIBLE) {
-                    hideOverlay();
-                }
-            }
+            syncModeAndVisibility();
             if (isAttachedToWindow()) {
-                AndroidUtilities.runOnUIThread(this, 450L);
+                AndroidUtilities.runOnUIThread(this, 350L);
             }
         }
     };
@@ -100,8 +96,8 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
     public AiCallOverlayView(Context context) {
         super(context);
-        setClickable(true);
-        setFocusable(true);
+        setClickable(false);
+        setFocusable(false);
         setVisibility(GONE);
         buildUi(context);
     }
@@ -121,6 +117,41 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         super.onDetachedFromWindow();
     }
 
+    private void syncModeAndVisibility() {
+        AiCallSessionState state = AiCallController.getInstance().getState();
+        AiCallSessionState.Mode mode = state != null ? state.getMode() : AiCallSessionState.Mode.IDLE;
+
+        if (mode == AiCallSessionState.Mode.IDLE) {
+            lastObservedMode = AiCallSessionState.Mode.IDLE;
+            if (getVisibility() == VISIBLE) {
+                hideOverlay();
+            }
+            return;
+        }
+
+        if (getVisibility() != VISIBLE) {
+            AiAudioBridge.getInstance().getMemory().addListener(this);
+            setVisibility(VISIBLE);
+            bringToFront();
+            rebuildChatBubbles();
+            AndroidUtilities.cancelRunOnUIThread(uiTickRunnable);
+            AndroidUtilities.runOnUIThread(uiTickRunnable, 500L);
+        }
+
+        if (mode != lastObservedMode) {
+            lastObservedMode = mode;
+            if (mode == AiCallSessionState.Mode.RINGING_TIMER) {
+                showRingingBannerOnly();
+            } else if (mode == AiCallSessionState.Mode.AI_HANDLING) {
+                showExpandedOverlay();
+            } else if (mode == AiCallSessionState.Mode.OWNER_HANDLING) {
+                // Keep native Telegram Speaker/Mute/Video controls unobstructed during Owner/Normal calls
+                showMinimizedPillOnly();
+            }
+        }
+        refreshHeaderAndControls();
+    }
+
     private void buildUi(Context context) {
         expandedContainer = new LinearLayout(context);
         expandedContainer.setOrientation(LinearLayout.VERTICAL);
@@ -129,6 +160,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
                 new int[]{0xFF0E1621, 0xFF152232, 0xFF0D1520});
         expandedContainer.setBackground(backdrop);
         expandedContainer.setClickable(true);
+        expandedContainer.setVisibility(GONE);
 
         // --- Header ---
         int topPad = Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(24)) + AndroidUtilities.dp(10);
@@ -181,7 +213,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         minimizeBtn.setIncludeFontPadding(false);
         minimizeBtn.setPadding(0, 0, 0, AndroidUtilities.dp(4));
         minimizeBtn.setBackground(createCircleRipple(0x24FFFFFF, 0x44FFFFFF));
-        minimizeBtn.setOnClickListener(v -> setMinimized(true));
+        minimizeBtn.setOnClickListener(v -> showMinimizedPillOnly());
         header.addView(minimizeBtn, LayoutHelper.createLinear(38, 38, 8, 0, 0, 0));
 
         View topHairline = new View(context);
@@ -241,8 +273,10 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
             AiCallSessionState st = AiCallController.getInstance().getState();
             if (st.getMode() == AiCallSessionState.Mode.OWNER_HANDLING) {
                 AiCallActionBus.dispatch(AiCallActionBus.ACTION_HANDOVER_TO_AI, null);
+                showExpandedOverlay();
             } else {
                 AiCallActionBus.dispatch(AiCallActionBus.ACTION_TAKE_OVER, null);
+                showMinimizedPillOnly();
             }
             refreshHeaderAndControls();
         });
@@ -252,7 +286,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         LinearLayout endCol = createDockColumn(context);
         endBtnCircle = createCircleIconContainer(context, R.drawable.ic_call_end_white_24dp, 26);
         endBtnCircle.setBackground(createCircleRipple(0xFFEF4444, 0x66FFFFFF));
-        endLabel = createDockLabel(context, "End Call");
+        TextView endLabel = createDockLabel(context, "End Call");
         endCol.addView(endBtnCircle, LayoutHelper.createLinear(56, 56));
         endCol.addView(endLabel, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 7, 0, 0));
         endBtnCircle.setOnClickListener(v -> AiCallActionBus.dispatch(AiCallActionBus.ACTION_END_CALL, null));
@@ -260,11 +294,11 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
         addView(expandedContainer, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
-        // --- Compact Minimized Floating Pill ---
+        // --- Compact Minimized Floating Pill (Normal Call / Minimized AI Call) ---
         minimizedPill = new LinearLayout(context);
         minimizedPill.setOrientation(LinearLayout.HORIZONTAL);
         minimizedPill.setGravity(Gravity.CENTER_VERTICAL);
-        minimizedPill.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(14), AndroidUtilities.dp(9));
+        minimizedPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(8), AndroidUtilities.dp(7));
         GradientDrawable pillBg = new GradientDrawable();
         pillBg.setCornerRadius(AndroidUtilities.dp(24));
         pillBg.setColor(0xEE182330);
@@ -272,28 +306,99 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         minimizedPill.setBackground(pillBg);
         minimizedPill.setElevation(AndroidUtilities.dp(6));
         minimizedPill.setVisibility(GONE);
-        minimizedPill.setOnClickListener(v -> setMinimized(false));
+        minimizedPill.setOnClickListener(v -> showExpandedOverlay());
 
         miniDotView = new TextView(context);
         miniDotView.setText("●");
         miniDotView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
         miniDotView.setTextColor(0xFF34D399);
-        minimizedPill.addView(miniDotView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
+        minimizedPill.addView(miniDotView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 7, 0));
 
         miniLabelView = new TextView(context);
         miniLabelView.setTextColor(Color.WHITE);
-        miniLabelView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        miniLabelView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         miniLabelView.setTypeface(AndroidUtilities.bold());
         miniLabelView.setSingleLine(true);
         miniLabelView.setEllipsize(TextUtils.TruncateAt.END);
         minimizedPill.addView(miniLabelView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
+        miniActionBtn = new TextView(context);
+        miniActionBtn.setText("Hand to AI");
+        miniActionBtn.setTextColor(Color.WHITE);
+        miniActionBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        miniActionBtn.setTypeface(AndroidUtilities.bold());
+        miniActionBtn.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        GradientDrawable mActionBg = new GradientDrawable();
+        mActionBg.setCornerRadius(AndroidUtilities.dp(14));
+        mActionBg.setColor(0xFF2AABEE);
+        miniActionBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), mActionBg, mActionBg));
+        miniActionBtn.setOnClickListener(v -> {
+            AiCallActionBus.dispatch(AiCallActionBus.ACTION_HANDOVER_TO_AI, null);
+            showExpandedOverlay();
+            refreshHeaderAndControls();
+        });
+        minimizedPill.addView(miniActionBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 8, 0, 0, 0));
+
         LayoutParams pillLp = LayoutHelper.createFrame(
                 LayoutHelper.WRAP_CONTENT,
                 LayoutHelper.WRAP_CONTENT,
                 Gravity.TOP | Gravity.END,
-                16, Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(20)) + 8, 16, 0);
+                14, Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(20)) + 8, 14, 0);
         addView(minimizedPill, pillLp);
+
+        // --- Ringing Quick AI Action Banner (Non-Intrusive over Incoming Ring Screen) ---
+        ringingBanner = new LinearLayout(context);
+        ringingBanner.setOrientation(LinearLayout.HORIZONTAL);
+        ringingBanner.setGravity(Gravity.CENTER_VERTICAL);
+        ringingBanner.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        GradientDrawable ringBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xF0172334, 0xF01E2E46});
+        ringBg.setCornerRadius(AndroidUtilities.dp(22));
+        ringBg.setStroke(AndroidUtilities.dp(1), 0x3838BDF8);
+        ringingBanner.setBackground(ringBg);
+        ringingBanner.setElevation(AndroidUtilities.dp(8));
+        ringingBanner.setVisibility(GONE);
+
+        ringingTitleView = new TextView(context);
+        ringingTitleView.setTextColor(Color.WHITE);
+        ringingTitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        ringingTitleView.setTypeface(AndroidUtilities.bold());
+        ringingTitleView.setSingleLine(true);
+        ringingTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        ringingBanner.addView(ringingTitleView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
+
+        ringingPrimaryBtn = new TextView(context);
+        ringingPrimaryBtn.setText("Answer with AI");
+        ringingPrimaryBtn.setTextColor(Color.WHITE);
+        ringingPrimaryBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        ringingPrimaryBtn.setTypeface(AndroidUtilities.bold());
+        ringingPrimaryBtn.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(6), AndroidUtilities.dp(12), AndroidUtilities.dp(6));
+        GradientDrawable rPriBg = new GradientDrawable();
+        rPriBg.setCornerRadius(AndroidUtilities.dp(16));
+        rPriBg.setColor(0xFF2AABEE);
+        ringingPrimaryBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), rPriBg, rPriBg));
+        ringingPrimaryBtn.setOnClickListener(v -> AiCallActionBus.dispatch(AiCallActionBus.ACTION_ANSWER_WITH_AI, null));
+        ringingBanner.addView(ringingPrimaryBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        ringingCancelBtn = new TextView(context);
+        ringingCancelBtn.setText("✕");
+        ringingCancelBtn.setTextColor(0xFFE2E8F0);
+        ringingCancelBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        ringingCancelBtn.setGravity(Gravity.CENTER);
+        ringingCancelBtn.setBackground(createCircleRipple(0x28FFFFFF, 0x44FFFFFF));
+        ringingCancelBtn.setOnClickListener(v -> {
+            AiCallActionBus.dispatch(AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER, null);
+            refreshHeaderAndControls();
+        });
+        ringingBanner.addView(ringingCancelBtn, LayoutHelper.createLinear(28, 28, 6, 0, 0, 0));
+
+        LayoutParams ringLp = LayoutHelper.createFrame(
+                LayoutHelper.MATCH_PARENT,
+                LayoutHelper.WRAP_CONTENT,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL,
+                14, Math.max(AndroidUtilities.statusBarHeight, AndroidUtilities.dp(20)) + 8, 14, 0);
+        addView(ringingBanner, ringLp);
     }
 
     private LinearLayout createDockColumn(Context context) {
@@ -323,49 +428,80 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         return tv;
     }
 
-    private void setMinimized(boolean minimized) {
-        this.isMinimized = minimized;
-        if (minimized) {
-            expandedContainer.setVisibility(GONE);
-            minimizedPill.setVisibility(VISIBLE);
-            setClickable(false);
-            setFocusable(false);
-        } else {
-            minimizedPill.setVisibility(GONE);
-            expandedContainer.setVisibility(VISIBLE);
-            setClickable(true);
-            setFocusable(true);
-        }
+    private void showRingingBannerOnly() {
+        isMinimized = true;
+        expandedContainer.setVisibility(GONE);
+        minimizedPill.setVisibility(GONE);
+        ringingBanner.setVisibility(VISIBLE);
+        setClickable(false);
+        setFocusable(false);
+        bringToFront();
+    }
+
+    private void showExpandedOverlay() {
+        isMinimized = false;
+        ringingBanner.setVisibility(GONE);
+        minimizedPill.setVisibility(GONE);
+        expandedContainer.setVisibility(VISIBLE);
+        setClickable(true);
+        setFocusable(true);
+        bringToFront();
+        rebuildChatBubbles();
+    }
+
+    private void showMinimizedPillOnly() {
+        isMinimized = true;
+        ringingBanner.setVisibility(GONE);
+        expandedContainer.setVisibility(GONE);
+        minimizedPill.setVisibility(VISIBLE);
+        setClickable(false);
+        setFocusable(false);
+        bringToFront();
     }
 
     public void showOverlay() {
-        CallContextMemory memory = AiAudioBridge.getInstance().getMemory();
-        memory.addListener(this);
-        isMinimized = false;
-        setMinimized(false);
-        setVisibility(VISIBLE);
-        bringToFront();
-        refreshHeaderAndControls();
-        rebuildChatBubbles();
-        AndroidUtilities.cancelRunOnUIThread(uiTickRunnable);
-        AndroidUtilities.runOnUIThread(uiTickRunnable, 500L);
+        syncModeAndVisibility();
     }
 
     public void hideOverlay() {
         AndroidUtilities.cancelRunOnUIThread(uiTickRunnable);
         AiAudioBridge.getInstance().getMemory().removeListener(this);
+        expandedContainer.setVisibility(GONE);
+        minimizedPill.setVisibility(GONE);
+        ringingBanner.setVisibility(GONE);
+        setClickable(false);
+        setFocusable(false);
         setVisibility(GONE);
     }
 
     @Override
     public void onChatUpdated() {
-        if (getVisibility() == VISIBLE) {
+        if (getVisibility() == VISIBLE && !isMinimized) {
             rebuildChatBubbles();
         }
     }
 
     private void refreshHeaderAndControls() {
-        AiCallSessionState state = AiCallController.getInstance().getState();
+        AiCallController controller = AiCallController.getInstance();
+        AiCallSessionState state = controller.getState();
+        if (state == null || state.getMode() == AiCallSessionState.Mode.IDLE) {
+            return;
+        }
+
+        if (state.getMode() == AiCallSessionState.Mode.RINGING_TIMER) {
+            int remSec = controller.getAutoAnswerRemainingSec();
+            if (remSec > 0) {
+                ringingTitleView.setText("AI will answer in " + remSec + "s");
+                ringingPrimaryBtn.setText("AI Now");
+                ringingCancelBtn.setVisibility(VISIBLE);
+            } else {
+                ringingTitleView.setText("Don't want to talk?");
+                ringingPrimaryBtn.setText("Answer with AI");
+                ringingCancelBtn.setVisibility(GONE);
+            }
+            return;
+        }
+
         CallContextMemory memory = AiAudioBridge.getInstance().getMemory();
         String peerName = memory.getPeerName();
         if (peerName == null || peerName.trim().isEmpty()) {
@@ -388,20 +524,15 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
         String statusText;
         int dotColor;
-        if (state.getMode() == AiCallSessionState.Mode.RINGING_TIMER) {
-            statusText = "Waiting before AI picks up · " + timerStr;
-            dotColor = 0xFFFBBF24;
-        } else if (state.getMode() == AiCallSessionState.Mode.AI_HANDLING) {
+        boolean isAi = state.getMode() == AiCallSessionState.Mode.AI_HANDLING;
+        if (isAi) {
             String prefix = state.isVideo() ? "Video AI Avatar" : "AI Answering";
             statusText = state.isAnonymousListenIn() ? (prefix + " (Listening) · " + timerStr)
                     : (prefix + " · " + timerStr);
             dotColor = 0xFF34D399;
-        } else if (state.getMode() == AiCallSessionState.Mode.OWNER_HANDLING) {
+        } else {
             statusText = "You are speaking · " + timerStr;
             dotColor = 0xFF60A5FA;
-        } else {
-            statusText = "Connected · " + timerStr;
-            dotColor = 0xFF94A3B8;
         }
 
         GradientDrawable dotDrawable = new GradientDrawable();
@@ -411,7 +542,8 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         statusTimerView.setText(statusText);
 
         miniDotView.setTextColor(dotColor);
-        miniLabelView.setText(peerName + " · " + timerStr + "  ▴");
+        miniLabelView.setText((isAi ? peerName : "You") + " · " + timerStr + " ▴");
+        miniActionBtn.setVisibility(isAi ? GONE : VISIBLE);
 
         if (state.isAnonymousListenIn()) {
             listenBtnCircle.setBackground(createCircleRipple(0xFF2AABEE, 0x55FFFFFF));
@@ -423,7 +555,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
             listenLabel.setTextColor(0xFFD6E2EE);
         }
 
-        if (state.getMode() == AiCallSessionState.Mode.OWNER_HANDLING) {
+        if (!isAi) {
             GradientDrawable aiGrad = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{0xFF22C55E, 0xFF15803D});

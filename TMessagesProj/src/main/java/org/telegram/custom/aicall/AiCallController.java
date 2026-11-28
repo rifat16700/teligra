@@ -30,6 +30,7 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     private final SavedMessagesUploader savedMessagesUploader = new SavedMessagesUploader();
     private Runnable pendingAutoAnswerRunnable;
     private long scheduledCallId = 0L;
+    private volatile long autoAnswerDeadlineMs = 0L;
     private volatile long pendingAiOutgoingUserId = 0L;
     private volatile String pendingAiOutgoingGoal = "";
 
@@ -40,9 +41,33 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
 
     public boolean shouldForceJavaAudio() {
         AiCallConfig config = AiCallConfig.getInstance();
-        return config.isAutoAnswerEnabled()
+        return config.getEffectiveAutoAnswerEnabled()
                 || config.isAutoRecordToSavedMessages()
                 || state.getMode() != AiCallSessionState.Mode.IDLE;
+    }
+
+    public int getAutoAnswerRemainingSec() {
+        long deadline = autoAnswerDeadlineMs;
+        if (deadline <= 0L) return 0;
+        long rem = deadline - System.currentTimeMillis();
+        if (rem <= 0L) return 0;
+        return (int) Math.max(1L, (rem + 999L) / 1000L);
+    }
+
+    public boolean shouldAutoAnswerCaller(int account, long userId) {
+        AiCallConfig config = AiCallConfig.getInstance();
+        if (!config.getEffectiveAutoAnswerEnabled()) {
+            return false;
+        }
+        String mode = config.getCallFilterMode();
+        if (AiCallConfig.FILTER_UNKNOWN_ONLY.equals(mode)) {
+            if (userId == 0L) return true;
+            return ContactsController.getInstance(account).contactsDict.get(userId) == null;
+        }
+        if (AiCallConfig.FILTER_EXCEPT_VIP.equals(mode)) {
+            return !config.isVipUser(userId);
+        }
+        return true;
     }
 
     public static synchronized AiCallController getInstance() {
@@ -59,10 +84,6 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     public synchronized void onPreNotificationIncoming(Context context, int account, long userId, long callId, boolean video) {
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(shouldForceJavaAudio());
         AiCallConfig config = AiCallConfig.getInstance();
-        if (!config.isAutoAnswerEnabled()) {
-            CustomLogger.d(TAG, "Auto-answer disabled; skipping pre-notification timer.");
-            return;
-        }
         if (callId != 0L && scheduledCallId == callId && pendingAutoAnswerRunnable != null) {
             return;
         }
@@ -77,9 +98,13 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
 
         TLRPC.User peerUser = org.telegram.messenger.MessagesController.getInstance(account).getUser(userId);
         String peerName = peerUser != null ? ContactsController.formatName(peerUser.first_name, peerUser.last_name) : "Caller";
-        AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.getOwnerData(), peerName);
 
-        scheduleAutoAnswer(context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext, callId, false);
+        if (shouldAutoAnswerCaller(account, userId)) {
+            AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.buildEffectiveOwnerContext(), peerName);
+            scheduleAutoAnswer(context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext, callId, false);
+        } else {
+            autoAnswerDeadlineMs = 0L;
+        }
     }
 
     public synchronized void onPreNotificationDismissed(boolean answered) {
@@ -94,9 +119,6 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         if (service == null) return;
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(shouldForceJavaAudio());
         AiCallConfig config = AiCallConfig.getInstance();
-        if (!config.isAutoAnswerEnabled()) {
-            return;
-        }
 
         long callId = service.getCallID();
         int account = service.getAccount();
@@ -119,9 +141,12 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         state.setMode(AiCallSessionState.Mode.RINGING_TIMER);
 
         String peerName = user != null ? ContactsController.formatName(user.first_name, user.last_name) : "Caller";
-        AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.getOwnerData(), peerName);
-
-        scheduleAutoAnswer(service.getApplicationContext(), callId, true);
+        if (shouldAutoAnswerCaller(account, userId)) {
+            AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.buildEffectiveOwnerContext(), peerName);
+            scheduleAutoAnswer(service.getApplicationContext(), callId, true);
+        } else {
+            autoAnswerDeadlineMs = 0L;
+        }
     }
 
     public synchronized void onVoipServiceCallAccepted(VoIPService service) {
@@ -303,20 +328,23 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     private void scheduleAutoAnswer(Context context, long callId, boolean fromVoipService) {
         int delaySec = AiCallConfig.getInstance().getRingDelaySeconds();
         scheduledCallId = callId;
+        autoAnswerDeadlineMs = System.currentTimeMillis() + (delaySec * 1000L);
 
-        pendingAutoAnswerRunnable = () -> triggerAutoAnswer(context, callId, fromVoipService);
+        pendingAutoAnswerRunnable = () -> triggerAutoAnswer(context, callId, fromVoipService, false);
         CustomLogger.i(TAG, "Scheduled AI auto-answer in " + delaySec + "s for callId=" + callId);
         AndroidUtilities.runOnUIThread(pendingAutoAnswerRunnable, delaySec * 1000L);
     }
 
-    private synchronized void triggerAutoAnswer(Context context, long callId, boolean fromVoipService) {
+    private synchronized void triggerAutoAnswer(Context context, long callId, boolean fromVoipService, boolean forceManual) {
         pendingAutoAnswerRunnable = null;
         scheduledCallId = 0L;
+        autoAnswerDeadlineMs = 0L;
 
-        if (!AiCallConfig.getInstance().isAutoAnswerEnabled()) {
+        if (!forceManual && !shouldAutoAnswerCaller(state.getAccount(), state.getPeerUserId())) {
             return;
         }
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        Context appCtx = context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (appCtx != null && ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             CustomLogger.w(TAG, "RECORD_AUDIO permission missing; cannot auto-answer callId=" + callId);
             state.reset();
             return;
@@ -330,14 +358,14 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         state.setTranscriptBuffering(config.isBackgroundTranscriptEnabled());
         state.setStartedAtMs(System.currentTimeMillis());
 
-        CustomLogger.i(TAG, "Triggering AI auto-answer for callId=" + callId);
+        CustomLogger.i(TAG, "Triggering AI answer (manual=" + forceManual + ") for callId=" + callId);
         VoIPService shared = VoIPService.getSharedInstance();
         if (shared != null) {
             if (shared.getCallState() == VoIPService.STATE_WAITING_INCOMING) {
                 shared.acceptIncomingCall();
             }
-        } else if (!fromVoipService) {
-            VoIPPreNotificationService.answer(context);
+        } else if (!fromVoipService && appCtx != null) {
+            VoIPPreNotificationService.answer(appCtx);
         }
     }
 
@@ -347,6 +375,7 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
             pendingAutoAnswerRunnable = null;
         }
         scheduledCallId = 0L;
+        autoAnswerDeadlineMs = 0L;
     }
 
     @Override
@@ -355,6 +384,10 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
             takeOverByOwner();
         } else if (AiCallActionBus.ACTION_HANDOVER_TO_AI.equals(action)) {
             handoverToAi();
+        } else if (AiCallActionBus.ACTION_ANSWER_WITH_AI.equals(action)) {
+            triggerAutoAnswer(ApplicationLoader.applicationContext, state.getCallId(), false, true);
+        } else if (AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER.equals(action)) {
+            cancelPendingAutoAnswer();
         } else if (AiCallActionBus.ACTION_TOGGLE_LISTEN_IN.equals(action)) {
             boolean enabled = extras != null ? extras.getBoolean(AiCallActionBus.EXTRA_ENABLED, !state.isAnonymousListenIn()) : !state.isAnonymousListenIn();
             setAnonymousListenIn(enabled);

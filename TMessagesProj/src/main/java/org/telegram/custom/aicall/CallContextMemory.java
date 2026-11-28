@@ -155,8 +155,16 @@ public final class CallContextMemory {
             sb.append("\n[Voice Emotion & Speaking Style]\n")
                     .append(emotionInstruction).append("\n");
         }
-        if (ownerData != null && !ownerData.trim().isEmpty()) {
-            sb.append("\n[Owner Data (Primary)]\n").append(ownerData.trim()).append("\n");
+        String effectiveOwner = (ownerData != null && !ownerData.trim().isEmpty())
+                ? ownerData.trim()
+                : config.buildEffectiveOwnerContext();
+        String liveStatus = config.getActiveLiveOwnerStatus();
+        if (ownerData != null && !ownerData.trim().isEmpty() && !liveStatus.isEmpty()
+                && !effectiveOwner.contains(liveStatus)) {
+            effectiveOwner = effectiveOwner + "\n\n[Current Temporary Status (Active Now)]\n" + liveStatus;
+        }
+        if (!effectiveOwner.isEmpty()) {
+            sb.append("\n[Owner Data (Primary)]\n").append(effectiveOwner).append("\n");
         } else {
             sb.append("\n[Owner Data (Primary)]\nThe owner is currently unavailable. Offer to take a message.\n");
         }
@@ -164,7 +172,11 @@ public final class CallContextMemory {
             CallerProfileStore store = CallerProfileStore.getInstance();
             String callerData = store.getCallerData(peerUserId);
             if (!callerData.isEmpty()) {
-                sb.append("\n[Caller Data for ").append(peerName).append("]\n").append(callerData).append("\n");
+                sb.append("\n[Caller Pinned Rules — STRICT for ").append(peerName).append("]\n").append(callerData).append("\n");
+            }
+            String autoProfile = store.getAutoProfile(peerUserId);
+            if (!autoProfile.isEmpty()) {
+                sb.append("\n[Caller Auto-Learned Facts for ").append(peerName).append("]\n").append(autoProfile).append("\n");
             }
             String rollingMemory = store.getRollingMemory(peerUserId);
             if (!rollingMemory.isEmpty()) {

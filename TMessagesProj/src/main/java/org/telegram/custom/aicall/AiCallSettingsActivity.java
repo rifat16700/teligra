@@ -56,7 +56,11 @@ public class AiCallSettingsActivity extends BaseFragment {
 
     private TextView heroStatusPill;
     private TextView heroMetaChips;
+    private LinearLayout pendingSuggestionCard;
+    private TextView pendingSuggestionTextView;
+    private LinearLayout busyChipsRow;
     private TextCheckCell autoAnswerCheckCell;
+    private TextView callFilterValueView;
     private TextView delayValueView;
     private LinearLayout profileChipsRow;
     private TextView voiceValueView;
@@ -102,11 +106,30 @@ public class AiCallSettingsActivity extends BaseFragment {
         root.addView(buildHeroCard(context, config),
                 LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
+        // --- Pending Owner Update Card (shown when AI learns a new rule from Owner's calls) ---
+        pendingSuggestionCard = buildPendingSuggestionCard(context, config);
+        root.addView(pendingSuggestionCard,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        refreshPendingSuggestionCard(config);
+
+        // --- Quick Busy Timer Card (1-Tap Temporary Auto-Answer) ---
+        LinearLayout busyCard = createCard(context);
+        root.addView(busyCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        addHeader(busyCard, context, "Quick Busy Mode (Auto-Expires)");
+        HorizontalScrollView busyScroll = new HorizontalScrollView(context);
+        busyScroll.setHorizontalScrollBarEnabled(false);
+        busyScroll.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+        busyChipsRow = new LinearLayout(context);
+        busyChipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        busyScroll.addView(busyChipsRow);
+        busyCard.addView(busyScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        rebuildBusyChips(context, config);
+
         // --- Card 1: Auto-Answer & Use-Case Profile Chips ---
         LinearLayout generalCard = createCard(context);
         root.addView(generalCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        addHeader(generalCard, context, "Activation & Quick Profiles");
+        addHeader(generalCard, context, "Activation & Call Filter");
 
         autoAnswerCheckCell = new TextCheckCell(context);
         autoAnswerCheckCell.setTextAndCheck("AI Auto-Answer Calls", config.isAutoAnswerEnabled(), true);
@@ -120,6 +143,10 @@ public class AiCallSettingsActivity extends BaseFragment {
             refreshHeroCard(config);
         });
         generalCard.addView(autoAnswerCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        callFilterValueView = addSquircleRow(generalCard, context, R.drawable.msg_info, 0xFF0EA5E9, 0xFF0369A1,
+                "Who Can Trigger Auto-Answer", formatFilterBadge(config), true,
+                () -> showCallFilterDialog(context, config));
 
         LinearLayout delayRow = new LinearLayout(context);
         delayRow.setOrientation(LinearLayout.VERTICAL);
@@ -293,11 +320,22 @@ public class AiCallSettingsActivity extends BaseFragment {
     public void onResume() {
         super.onResume();
         PostCallSummaryGenerator.retryPendingJobsAsync();
+        AiCallConfig config = AiCallConfig.getInstance();
         if (historyValueView != null) {
             int count = AiCallHistoryStore.loadAllRecords().size();
             historyValueView.setText(count > 0 ? count + " calls" : "Empty");
         }
-        refreshHeroCard(AiCallConfig.getInstance());
+        if (callFilterValueView != null) {
+            callFilterValueView.setText(formatFilterBadge(config));
+        }
+        if (ownerDataValueView != null) {
+            ownerDataValueView.setText(formatOwnerDataBadge(config.getOwnerData()));
+        }
+        if (getContext() != null) {
+            rebuildBusyChips(getContext(), config);
+        }
+        refreshPendingSuggestionCard(config);
+        refreshHeroCard(config);
     }
 
     private LinearLayout buildHeroCard(Context context, AiCallConfig config) {
@@ -358,13 +396,157 @@ public class AiCallSettingsActivity extends BaseFragment {
 
     private void refreshHeroCard(AiCallConfig config) {
         if (heroStatusPill == null || heroMetaChips == null) return;
-        String status = config.isAutoAnswerEnabled()
-                ? ("Active · Auto-answers after " + config.getRingDelaySeconds() + "s")
-                : "Standby · Enable toggle below to auto-answer calls";
+        String status;
+        if (config.isBusyModeActive()) {
+            status = "Busy Mode (" + config.getBusyRemainingMinutes() + "m left) · " + config.getCallFilterLabel();
+        } else if (config.isAutoAnswerEnabled()) {
+            status = "Auto-Answer ON (" + config.getRingDelaySeconds() + "s) · " + config.getCallFilterLabel();
+        } else {
+            status = "Standby · 1-tap \"Answer with AI\" ready on ringing calls";
+        }
         heroStatusPill.setText(status);
-        heroMetaChips.setText("Voice: " + config.getVoiceName()
+        String live = config.getActiveLiveOwnerStatus();
+        String meta = "Voice: " + config.getVoiceName()
                 + "  •  Style: " + config.getProfileLabel()
-                + "  •  Model: " + config.getModelId());
+                + "  •  Model: " + config.getModelId();
+        if (!live.isEmpty()) {
+            meta = meta + "\nLive Status: " + live;
+        }
+        heroMetaChips.setText(meta);
+    }
+
+    private LinearLayout buildPendingSuggestionCard(final Context context, final AiCallConfig config) {
+        LinearLayout card = createCard(context);
+        card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+
+        TextView title = new TextView(context);
+        title.setText("New Owner Update Learned From Your Call");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        title.setTypeface(AndroidUtilities.bold());
+        title.setTextColor(0xFF10B981);
+        card.addView(title);
+
+        pendingSuggestionTextView = new TextView(context);
+        pendingSuggestionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        pendingSuggestionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        pendingSuggestionTextView.setLineSpacing(AndroidUtilities.dp(3), 1f);
+        card.addView(pendingSuggestionTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
+
+        LinearLayout btnRow = new LinearLayout(context);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        card.addView(btnRow);
+
+        TextView approveBtn = createActionChip(context, "Approve & Add", 0xFF10B981, Color.WHITE);
+        approveBtn.setOnClickListener(v -> {
+            config.approvePendingOwnerSuggestion();
+            if (ownerDataValueView != null) {
+                ownerDataValueView.setText(formatOwnerDataBadge(config.getOwnerData()));
+            }
+            refreshPendingSuggestionCard(config);
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Added to Owner Data").show();
+        });
+        btnRow.addView(approveBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 8, 0));
+
+        TextView dismissBtn = createActionChip(context, "Dismiss", 0x2264748B, Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        dismissBtn.setOnClickListener(v -> {
+            config.setPendingOwnerSuggestion("");
+            refreshPendingSuggestionCard(config);
+        });
+        btnRow.addView(dismissBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
+        return card;
+    }
+
+    private void refreshPendingSuggestionCard(AiCallConfig config) {
+        if (pendingSuggestionCard == null || pendingSuggestionTextView == null) return;
+        String pending = config.getPendingOwnerSuggestion();
+        if (pending.isEmpty()) {
+            pendingSuggestionCard.setVisibility(View.GONE);
+        } else {
+            pendingSuggestionTextView.setText(pending);
+            pendingSuggestionCard.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void rebuildBusyChips(final Context context, final AiCallConfig config) {
+        if (busyChipsRow == null) return;
+        busyChipsRow.removeAllViews();
+
+        if (config.isBusyModeActive()) {
+            TextView clearChip = createActionChip(context,
+                    "● Busy (" + config.getBusyRemainingMinutes() + "m left) · Turn Off",
+                    0xFFEF4444, Color.WHITE);
+            clearChip.setOnClickListener(v -> {
+                config.clearBusyMode();
+                rebuildBusyChips(context, config);
+                refreshHeroCard(config);
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Busy mode cleared").show();
+            });
+            busyChipsRow.addView(clearChip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 8, 0));
+        }
+
+        final String[] labels = {"Driving · 30m", "Meeting · 1h", "Busy · 2h", "Sleeping · 8h"};
+        final String[] statuses = {
+                "Owner is currently driving and cannot pick up calls right now.",
+                "Owner is in a meeting for about 1 hour; take a message unless urgent.",
+                "Owner is busy for the next 2 hours and will call back later.",
+                "Owner is sleeping and unavailable until morning; take a message."
+        };
+        final long[] durations = {30L * 60_000L, 60L * 60_000L, 120L * 60_000L, 8L * 3600_000L};
+
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            TextView chip = createActionChip(context, labels[i], Theme.getColor(Theme.key_windowBackgroundGray),
+                    Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+            chip.setOnClickListener(v -> {
+                if (!hasAudioPermission(context)) {
+                    requestAudioPermission();
+                }
+                config.setBusyMode(statuses[idx], durations[idx]);
+                rebuildBusyChips(context, config);
+                refreshHeroCard(config);
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, labels[idx] + " active").show();
+            });
+            busyChipsRow.addView(chip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 8, 0));
+        }
+    }
+
+    private TextView createActionChip(Context context, String text, int fillColor, int textColor) {
+        TextView chip = new TextView(context);
+        chip.setText(text);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
+        chip.setTypeface(AndroidUtilities.bold());
+        chip.setTextColor(textColor);
+        chip.setGravity(Gravity.CENTER);
+        chip.setPadding(AndroidUtilities.dp(13), 0, AndroidUtilities.dp(13), 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(18));
+        bg.setColor(fillColor);
+        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x332AABEE), bg, bg));
+        return chip;
+    }
+
+    private void showCallFilterDialog(Context context, final AiCallConfig config) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Who Can Trigger AI Auto-Answer?");
+        builder.setItems(AiCallConfig.FILTER_LABELS, (dialog, which) -> {
+            if (which >= 0 && which < AiCallConfig.FILTER_IDS.length) {
+                config.setCallFilterMode(AiCallConfig.FILTER_IDS[which]);
+                callFilterValueView.setText(formatFilterBadge(config));
+                refreshHeroCard(config);
+            }
+        });
+        showDialog(builder.create());
+    }
+
+    private static String formatFilterBadge(AiCallConfig config) {
+        String mode = config.getCallFilterMode();
+        if (AiCallConfig.FILTER_UNKNOWN_ONLY.equals(mode)) {
+            return "Unknown Only";
+        }
+        if (AiCallConfig.FILTER_EXCEPT_VIP.equals(mode)) {
+            return "Except VIPs (" + config.getVipCount() + ")";
+        }
+        return "Everyone";
     }
 
     private void rebuildProfileChips(Context context, AiCallConfig config) {

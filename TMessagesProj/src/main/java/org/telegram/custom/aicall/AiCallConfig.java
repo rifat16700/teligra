@@ -34,6 +34,28 @@ public final class AiCallConfig {
     private static final String KEY_EMOTION_ID = "ai_emotion_id";
     private static final String KEY_CUSTOM_EMOTION = "ai_custom_emotion";
 
+    // Smart Auto-Answer Filter, Busy Timer & 3-Layer Owner Memory
+    private static final String KEY_CALL_FILTER_MODE = "ai_call_filter_mode";
+    private static final String KEY_VIP_USER_IDS = "ai_vip_user_ids";
+    private static final String KEY_BUSY_UNTIL_MS = "ai_busy_until_ms";
+    private static final String KEY_LIVE_OWNER_STATUS = "ai_live_owner_status";
+    private static final String KEY_LIVE_OWNER_STATUS_EXPIRES_MS = "ai_live_owner_status_expires_ms";
+    private static final String KEY_PENDING_OWNER_SUGGESTION = "ai_pending_owner_suggestion";
+
+    public static final String FILTER_EVERYONE = "all";
+    public static final String FILTER_UNKNOWN_ONLY = "unknown";
+    public static final String FILTER_EXCEPT_VIP = "except_vip";
+
+    public static final String[] FILTER_IDS = {
+            FILTER_EVERYONE, FILTER_UNKNOWN_ONLY, FILTER_EXCEPT_VIP
+    };
+
+    public static final String[] FILTER_LABELS = {
+            "Everyone",
+            "Unknown Callers Only (Not in Contacts)",
+            "Everyone Except VIP Contacts"
+    };
+
     public static final int MIN_RING_DELAY_SECONDS = 0;
     public static final int MAX_RING_DELAY_SECONDS = 60;
     public static final int DEFAULT_RING_DELAY_SECONDS = 10;
@@ -385,5 +407,152 @@ public final class AiCallConfig {
         if (seconds > MAX_RING_DELAY_SECONDS)
             return MAX_RING_DELAY_SECONDS;
         return seconds;
+    }
+
+    public String getCallFilterMode() {
+        String m = prefs.getString(KEY_CALL_FILTER_MODE, FILTER_EVERYONE);
+        if (FILTER_UNKNOWN_ONLY.equals(m) || FILTER_EXCEPT_VIP.equals(m)) {
+            return m;
+        }
+        return FILTER_EVERYONE;
+    }
+
+    public void setCallFilterMode(String mode) {
+        String val = (FILTER_UNKNOWN_ONLY.equals(mode) || FILTER_EXCEPT_VIP.equals(mode)) ? mode : FILTER_EVERYONE;
+        prefs.edit().putString(KEY_CALL_FILTER_MODE, val).apply();
+    }
+
+    public String getCallFilterLabel() {
+        String m = getCallFilterMode();
+        for (int i = 0; i < FILTER_IDS.length; i++) {
+            if (FILTER_IDS[i].equals(m)) return FILTER_LABELS[i];
+        }
+        return FILTER_LABELS[0];
+    }
+
+    public synchronized boolean isVipUser(long userId) {
+        if (userId == 0L) return false;
+        String raw = prefs.getString(KEY_VIP_USER_IDS, "");
+        if (raw.isEmpty()) return false;
+        String target = String.valueOf(userId);
+        for (String part : raw.split(",")) {
+            if (target.equals(part.trim())) return true;
+        }
+        return false;
+    }
+
+    public synchronized void setVipUser(long userId, boolean vip) {
+        if (userId == 0L) return;
+        String raw = prefs.getString(KEY_VIP_USER_IDS, "");
+        java.util.LinkedHashSet<String> set = new java.util.LinkedHashSet<>();
+        if (!raw.isEmpty()) {
+            for (String p : raw.split(",")) {
+                String t = p.trim();
+                if (!t.isEmpty()) set.add(t);
+            }
+        }
+        String target = String.valueOf(userId);
+        if (vip) set.add(target);
+        else set.remove(target);
+        StringBuilder sb = new StringBuilder();
+        for (String s : set) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(s);
+        }
+        prefs.edit().putString(KEY_VIP_USER_IDS, sb.toString()).apply();
+    }
+
+    public synchronized int getVipCount() {
+        String raw = prefs.getString(KEY_VIP_USER_IDS, "");
+        if (raw.trim().isEmpty()) return 0;
+        int c = 0;
+        for (String p : raw.split(",")) {
+            if (!p.trim().isEmpty()) c++;
+        }
+        return c;
+    }
+
+    public void setBusyMode(String statusText, long durationMs) {
+        long until = durationMs > 0L ? (System.currentTimeMillis() + durationMs) : 0L;
+        SharedPreferences.Editor ed = prefs.edit().putLong(KEY_BUSY_UNTIL_MS, until);
+        if (statusText != null && !statusText.trim().isEmpty() && durationMs > 0L) {
+            ed.putString(KEY_LIVE_OWNER_STATUS, statusText.trim())
+              .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, until);
+        }
+        ed.apply();
+    }
+
+    public void clearBusyMode() {
+        prefs.edit()
+                .putLong(KEY_BUSY_UNTIL_MS, 0L)
+                .putString(KEY_LIVE_OWNER_STATUS, "")
+                .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, 0L)
+                .apply();
+    }
+
+    public boolean isBusyModeActive() {
+        long until = prefs.getLong(KEY_BUSY_UNTIL_MS, 0L);
+        if (until <= 0L) return false;
+        if (System.currentTimeMillis() > until) {
+            prefs.edit().putLong(KEY_BUSY_UNTIL_MS, 0L).apply();
+            return false;
+        }
+        return true;
+    }
+
+    public long getBusyRemainingMinutes() {
+        long until = prefs.getLong(KEY_BUSY_UNTIL_MS, 0L);
+        long rem = until - System.currentTimeMillis();
+        if (rem <= 0L) return 0L;
+        return Math.max(1L, (rem + 59999L) / 60000L);
+    }
+
+    public boolean getEffectiveAutoAnswerEnabled() {
+        return isAutoAnswerEnabled() || isBusyModeActive();
+    }
+
+    public void setLiveOwnerStatus(String status, long durationMs) {
+        String clean = status == null ? "" : status.trim();
+        long expires = (!clean.isEmpty() && durationMs > 0L) ? (System.currentTimeMillis() + durationMs) : 0L;
+        prefs.edit()
+                .putString(KEY_LIVE_OWNER_STATUS, clean)
+                .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, expires)
+                .apply();
+    }
+
+    public String getActiveLiveOwnerStatus() {
+        String status = prefs.getString(KEY_LIVE_OWNER_STATUS, "");
+        long expires = prefs.getLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, 0L);
+        if (status.trim().isEmpty() || expires <= 0L || System.currentTimeMillis() > expires) {
+            return "";
+        }
+        return status.trim();
+    }
+
+    public String getPendingOwnerSuggestion() {
+        return prefs.getString(KEY_PENDING_OWNER_SUGGESTION, "");
+    }
+
+    public void setPendingOwnerSuggestion(String suggestion) {
+        prefs.edit().putString(KEY_PENDING_OWNER_SUGGESTION, suggestion == null ? "" : suggestion.trim()).apply();
+    }
+
+    public synchronized void approvePendingOwnerSuggestion() {
+        String pending = getPendingOwnerSuggestion();
+        if (pending.isEmpty()) return;
+        String current = getOwnerData().trim();
+        String updated = current.isEmpty() ? pending : (current + "\n• " + pending);
+        prefs.edit()
+                .putString(KEY_OWNER_DATA, updated)
+                .putString(KEY_PENDING_OWNER_SUGGESTION, "")
+                .apply();
+    }
+
+    public String buildEffectiveOwnerContext() {
+        String core = getOwnerData().trim();
+        String live = getActiveLiveOwnerStatus();
+        if (live.isEmpty()) return core;
+        if (core.isEmpty()) return "[Current Temporary Status]\n" + live;
+        return core + "\n\n[Current Temporary Status (Active Now)]\n" + live;
     }
 }

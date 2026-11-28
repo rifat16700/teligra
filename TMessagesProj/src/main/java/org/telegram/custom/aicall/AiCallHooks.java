@@ -135,6 +135,17 @@ public final class AiCallHooks {
         builder.addAction(R.drawable.call, "Open AI Chat", chatPi);
     }
 
+    public static void onBuildIncomingNotification(VoIPService service, Notification.Builder builder) {
+        if (service == null || builder == null) return;
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            flags |= PendingIntent.FLAG_MUTABLE;
+        }
+        PendingIntent aiAnswerPi = PendingIntent.getBroadcast(
+                service, 9106, new Intent(service, VoIPActionsReceiver.class).setAction(AiCallActionBus.ACTION_ANSWER_WITH_AI), flags);
+        builder.addAction(R.drawable.msg_voicechat, "AI Answer", aiAnswerPi);
+    }
+
     public static boolean onNotificationAction(Context context, Intent intent) {
         if (intent == null || intent.getAction() == null) return false;
         String action = intent.getAction();
@@ -149,7 +160,9 @@ public final class AiCallHooks {
         if (AiCallActionBus.ACTION_TAKE_OVER.equals(action)
                 || AiCallActionBus.ACTION_HANDOVER_TO_AI.equals(action)
                 || AiCallActionBus.ACTION_TOGGLE_LISTEN_IN.equals(action)
-                || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)) {
+                || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)
+                || AiCallActionBus.ACTION_ANSWER_WITH_AI.equals(action)
+                || AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER.equals(action)) {
             AiCallActionBus.dispatch(action, intent.getExtras());
             return true;
         }
