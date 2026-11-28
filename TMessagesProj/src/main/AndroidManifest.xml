@@ -665,6 +665,22 @@
             android:foregroundServiceType="dataSync"
         />
 
+        <!-- CUSTOM_HOOK_START -->
+        <receiver android:name="org.telegram.custom.aicall.AiStatusWidgetProvider" android:exported="false">
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/ai_status_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.telegram.custom.aicall.WIDGET_CLEAR_BUSY" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="org.telegram.custom.aicall.AiQuickStatusActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <!-- CUSTOM_HOOK_END -->
+
 <!--        <receiver android:name=".FeedWidgetProvider">-->
 <!--            <meta-data android:name="android.appwidget.provider"-->
 <!--                android:resource="@xml/feed_widget_info" />-->

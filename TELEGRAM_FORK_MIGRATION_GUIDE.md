@@ -244,6 +244,27 @@ When you fork a newer version of Telegram, apply **ONLY** these exact `// CUSTOM
                 // CUSTOM_HOOK_END
 ```
 
+### 13) `TMessagesProj/src/main/AndroidManifest.xml` (1 manifest hook + 5 widget XML files)
+- Register `AiStatusWidgetProvider` + `AiQuickStatusActivity` right after `ContactsWidgetService`:
+```xml
+        <!-- CUSTOM_HOOK_START -->
+        <receiver android:name="org.telegram.custom.aicall.AiStatusWidgetProvider" android:exported="false">
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/ai_status_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.telegram.custom.aicall.WIDGET_CLEAR_BUSY" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="org.telegram.custom.aicall.AiQuickStatusActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <!-- CUSTOM_HOOK_END -->
+```
+- Copy the widget resources (`res/layout/ai_status_widget.xml`, `res/xml/ai_status_widget_info.xml`, `res/drawable/ai_widget_bg.xml`, `ai_widget_btn_primary.xml`, `ai_widget_btn_secondary.xml`).
+
 ---
 
 ## 4. Build & Fast GitHub Actions APK Workflow (5–6 Min Builds)

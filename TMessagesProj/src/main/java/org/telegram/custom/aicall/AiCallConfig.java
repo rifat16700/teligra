@@ -180,6 +180,7 @@ public final class AiCallConfig {
 
     public void setAutoAnswerEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_AUTO_ANSWER_ENABLED, enabled).apply();
+        AiStatusWidgetProvider.refreshAll(ApplicationLoader.applicationContext);
     }
 
     public int getRingDelaySeconds() {
@@ -480,6 +481,7 @@ public final class AiCallConfig {
               .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, until);
         }
         ed.apply();
+        AiStatusWidgetProvider.refreshAll(ApplicationLoader.applicationContext);
     }
 
     public void clearBusyMode() {
@@ -488,6 +490,7 @@ public final class AiCallConfig {
                 .putString(KEY_LIVE_OWNER_STATUS, "")
                 .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, 0L)
                 .apply();
+        AiStatusWidgetProvider.refreshAll(ApplicationLoader.applicationContext);
     }
 
     public boolean isBusyModeActive() {
@@ -518,6 +521,7 @@ public final class AiCallConfig {
                 .putString(KEY_LIVE_OWNER_STATUS, clean)
                 .putLong(KEY_LIVE_OWNER_STATUS_EXPIRES_MS, expires)
                 .apply();
+        AiStatusWidgetProvider.refreshAll(ApplicationLoader.applicationContext);
     }
 
     public String getActiveLiveOwnerStatus() {

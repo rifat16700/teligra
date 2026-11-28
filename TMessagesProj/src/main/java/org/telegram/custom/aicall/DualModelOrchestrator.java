@@ -126,11 +126,19 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (wantAi) {
             if (speakerWs == null || !speakerWs.isOpen()) {
                 startOrRestartSpeaker(apiKey);
-            } else if (speakerSetupComplete && !greetingSentForSpeaker && state.isAiActive()) {
-                triggerAutoGreeting(speakerWs);
+            } else {
+                onAiCallConnected();
             }
         } else {
             stopSpeakerOnly();
+        }
+    }
+
+    public synchronized void onAiCallConnected() {
+        if (active && speakerSetupComplete && !greetingSentForSpeaker
+                && sessionState != null && sessionState.isAiActive()
+                && speakerWs != null && speakerWs.isOpen()) {
+            triggerAutoGreeting(speakerWs);
         }
     }
 
@@ -428,9 +436,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             if (data.has("setupComplete")) {
                 speakerSetupComplete = true;
                 CustomLogger.i(TAG, "Direct Speaker Live ready (" + AiCallConfig.getInstance().getModelId() + ")");
-                if (sessionState != null && sessionState.isAiActive() && !greetingSentForSpeaker) {
-                    triggerAutoGreeting(speakerWs);
-                }
+                onAiCallConnected();
                 return;
             }
 
@@ -536,8 +542,8 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         new Thread(() -> {
             try {
                 String greetPrompt = isOutgoing
-                        ? "[Outgoing call just connected. Greet politely in 1 short sentence and state your purpose from Owner Data / Outgoing Call Goal.]"
-                        : "[Incoming call just connected. Say hello naturally in 1 very short polite Bengali/Banglish sentence like a human picking up the phone.]";
+                        ? "[Outgoing call just connected. Immediately start by saying 'আসসালামু আলাইকুম', then politely state your purpose from Owner Data / Outgoing Call Goal in concise Bengali.]"
+                        : "[Incoming call just connected. Before the caller speaks, immediately start with 'আসসালামু আলাইকুম' followed by a brief natural Bengali greeting (e.g. 'আসসালামু আলাইকুম, হ্যালো, বলুন?'). If there is an active Temporary Status in Owner Data, politely mention it if relevant.]";
                 JSONObject turn = new JSONObject()
                         .put("role", "user")
                         .put("parts", new JSONArray().put(new JSONObject().put("text", greetPrompt)));
@@ -545,6 +551,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                         .put("turns", new JSONArray().put(turn))
                         .put("turnComplete", true);
                 ws.sendText(new JSONObject().put("clientContent", clientContent).toString());
+                CustomLogger.i(TAG, "Sent immediate Salam auto-greeting prompt.");
             } catch (Throwable t) {
                 CustomLogger.w(TAG, "Auto-greeting send skipped: " + t.getMessage());
             }

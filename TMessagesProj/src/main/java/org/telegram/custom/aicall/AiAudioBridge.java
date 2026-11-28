@@ -125,6 +125,9 @@ public final class AiAudioBridge {
             if (!alreadyPrewarmed || !(activeProvider == dualOrchestrator && dualOrchestrator.isConnectedOrWarm())) {
                 activeProvider.startSession(state, ownerData, aiOutputBuffer);
             }
+            if (state.isAiActive() && activeProvider == dualOrchestrator) {
+                dualOrchestrator.onAiCallConnected();
+            }
         }
         if (state.isAiActive() && state.isAnonymousListenIn()) {
             monitorPlayer.start(48000);
