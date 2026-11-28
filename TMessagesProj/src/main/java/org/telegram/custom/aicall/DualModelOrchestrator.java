@@ -27,24 +27,22 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Dual-Mode Live Voice Orchestrator:
+ * Dual-Model Live Voice + Full-Call Transcriber Orchestrator:
  *
- * 1. AI Active Mode (and pre-warmed RINGING_TIMER):
- *    Streams caller 16 kHz PCM in 40ms batches DIRECTLY into the user-selected
- *    Gemini Live voice model (e.g., gemini-3.8-live) with inputAudioTranscription,
- *    outputAudioTranscription, Fast 350ms VAD, and natural Bengali/Banglish prompt.
- *    Eliminates multi-hop STT gating so voice replies start in ~0.8-1.5s without
- *    wrong-language hallucinations or dropped turns.
+ * 1. Direct Speaker Voice Live WebSocket (user-selected model e.g. gemini-3.8-live):
+ *    Streams caller 16 kHz PCM in 40ms batches directly during AI_HANDLING so voice
+ *    replies stay ultra-fast (~0.8-1.5s) with outputAudioTranscription + video Q&A.
  *
- * 2. Owner Mode (after "Take Over"):
- *    Disconnects the AI speaker WebSocket immediately and runs a silent background
- *    listener on gemini-2.5-flash-native-audio-preview-12-2025 with
- *    inputAudioTranscription enabled so mid-call "Return to AI" has full context.
+ * 2. Dedicated Parallel Transcribe WebSocket (gemini-3.5-transcribe-live, TEXT-only,
+ *    WITHOUT systemInstruction override):
+ *    Runs continuously for BOTH AI calls and Normal/Owner calls so the live chat
+ *    overlay and post-call summary always receive complete, accurate transcripts.
+ *    During Owner/Normal calls, caller + owner 16 kHz mono frames are mixed 1:1
+ *    in-place at real-time speed before sending so speech is never 2x-garbled.
  */
 public final class DualModelOrchestrator implements AiSessionProvider {
     private static final String TAG = "DualModelOrchestrator";
-    public static final String OWNER_LISTENER_MODEL_ID = "gemini-2.5-flash-native-audio-preview-12-2025";
-    public static final String TRANSCRIBE_MODEL_ID = OWNER_LISTENER_MODEL_ID;
+    public static final String TRANSCRIBE_MODEL_ID = "gemini-3.5-transcribe-live";
 
     private static final int GEMINI_INPUT_RATE = 16000;
     private static final int GEMINI_DEFAULT_OUTPUT_RATE = 24000;
@@ -66,22 +64,24 @@ public final class DualModelOrchestrator implements AiSessionProvider {
 
     private final CallContextMemory memory;
     private final LinkedBlockingQueue<PcmChunk> speakerInputQueue = new LinkedBlockingQueue<>(MAX_INPUT_QUEUE);
-    private final LinkedBlockingQueue<PcmChunk> listenerInputQueue = new LinkedBlockingQueue<>(MAX_INPUT_QUEUE);
+    private final LinkedBlockingQueue<PcmChunk> transcribeInputQueue = new LinkedBlockingQueue<>(MAX_INPUT_QUEUE);
 
     private volatile boolean active = false;
     private volatile boolean speakerSetupComplete = false;
-    private volatile boolean listenerSetupComplete = false;
+    private volatile boolean transcribeSetupComplete = false;
     private volatile int webrtcOutputSampleRate = 48000;
     private volatile int webrtcOutputChannels = 1;
+    private volatile byte[] latestOwnerMono16k = null;
+    private volatile boolean sawInputTransForCurrentTurn = false;
 
     private AiCallSessionState sessionState;
     private PcmRingBuffer aiOutputBuffer;
     private String currentOwnerData = "";
 
     private WebSocket speakerWs;
-    private WebSocket listenerWs;
+    private WebSocket transcribeWs;
     private Thread speakerThread;
-    private Thread listenerThread;
+    private Thread transcribeThread;
     private Thread videoSamplerThread;
 
     public DualModelOrchestrator(CallContextMemory memory) {
@@ -98,7 +98,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     }
 
     public boolean isConnectedOrWarm() {
-        return active && ((speakerWs != null && speakerWs.isOpen()) || (listenerWs != null && listenerWs.isOpen()));
+        return active && ((speakerWs != null && speakerWs.isOpen()) || (transcribeWs != null && transcribeWs.isOpen()));
     }
 
     @Override
@@ -114,11 +114,15 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         }
 
         active = true;
+        boolean wantTranscript = state == null || state.isTranscriptBuffering();
+        if (wantTranscript && (transcribeWs == null || !transcribeWs.isOpen())) {
+            startTranscribeLoop(apiKey);
+        }
+
         boolean wantAi = state != null
                 && (state.isAiActive() || state.getMode() == AiCallSessionState.Mode.RINGING_TIMER);
 
         if (wantAi) {
-            stopListenerOnly();
             if (speakerWs == null || !speakerWs.isOpen()) {
                 startOrRestartSpeaker(apiKey);
             }
@@ -128,11 +132,15 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     }
 
     public void onOwnerLocalAudioPcm(byte[] pcm16, int length, int sampleRate, int channels) {
-        if (!active || sessionState == null || sessionState.isAiActive() || pcm16 == null || length <= 0) {
+        if (!active || sessionState == null || sessionState.isAiActive()
+                || !sessionState.isTranscriptBuffering() || pcm16 == null || length <= 0) {
             return;
         }
-        if (listenerWs != null && listenerWs.isOpen() && listenerSetupComplete) {
-            enqueueChunk(listenerInputQueue, pcm16, length, sampleRate, channels);
+        int safeLen = Math.min(length, pcm16.length);
+        byte[] mono = PcmResampler.toMono(pcm16, safeLen, Math.max(1, channels));
+        byte[] owner16k = PcmResampler.resampleMono(mono, mono.length, sampleRate > 0 ? sampleRate : 48000, GEMINI_INPUT_RATE);
+        if (owner16k.length > 0) {
+            latestOwnerMono16k = owner16k;
         }
     }
 
@@ -145,11 +153,39 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             if (speakerSetupComplete && speakerWs != null && speakerWs.isOpen()) {
                 enqueueChunk(speakerInputQueue, pcm16, length, sampleRate, channels);
             }
+            if (sessionState.isTranscriptBuffering() && transcribeSetupComplete
+                    && transcribeWs != null && transcribeWs.isOpen()) {
+                enqueueChunk(transcribeInputQueue, pcm16, length, sampleRate, channels);
+            }
         } else if (sessionState.getMode() == AiCallSessionState.Mode.OWNER_HANDLING
                 && sessionState.isTranscriptBuffering()) {
-            if (listenerWs != null && listenerWs.isOpen() && listenerSetupComplete) {
-                enqueueChunk(listenerInputQueue, pcm16, length, sampleRate, channels);
+            if (transcribeSetupComplete && transcribeWs != null && transcribeWs.isOpen()) {
+                int safeLen = Math.min(length, pcm16.length);
+                byte[] monoCaller = PcmResampler.toMono(pcm16, safeLen, Math.max(1, channels));
+                byte[] caller16k = PcmResampler.resampleMono(monoCaller, monoCaller.length,
+                        sampleRate > 0 ? sampleRate : 48000, GEMINI_INPUT_RATE);
+                byte[] owner16k = latestOwnerMono16k;
+                latestOwnerMono16k = null;
+                if (owner16k != null && owner16k.length > 0 && caller16k.length > 0) {
+                    mixPcm16InPlace(caller16k, owner16k);
+                }
+                if (caller16k.length > 0) {
+                    enqueueChunk(transcribeInputQueue, caller16k, caller16k.length, GEMINI_INPUT_RATE, 1);
+                }
             }
+        }
+    }
+
+    private static void mixPcm16InPlace(byte[] dstMono16k, byte[] srcMono16k) {
+        int len = Math.min(dstMono16k.length, srcMono16k.length) & ~1;
+        for (int i = 0; i < len; i += 2) {
+            int sDst = (short) ((dstMono16k[i] & 0xFF) | (dstMono16k[i + 1] << 8));
+            int sSrc = (short) ((srcMono16k[i] & 0xFF) | (srcMono16k[i + 1] << 8));
+            int mixed = sDst + sSrc;
+            if (mixed > 32767) mixed = 32767;
+            else if (mixed < -32768) mixed = -32768;
+            dstMono16k[i] = (byte) (mixed & 0xFF);
+            dstMono16k[i + 1] = (byte) ((mixed >> 8) & 0xFF);
         }
     }
 
@@ -193,27 +229,28 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (aiOutputBuffer != null) {
             aiOutputBuffer.clear();
         }
-        if (active && sessionState != null && sessionState.getMode() == AiCallSessionState.Mode.OWNER_HANDLING) {
+        if (active && sessionState != null && sessionState.isTranscriptBuffering()) {
             String apiKey = AiCallConfig.getInstance().getApiKey();
-            if (!apiKey.isEmpty() && (listenerWs == null || !listenerWs.isOpen())) {
-                startListenerLoop(apiKey);
+            if (!apiKey.isEmpty() && (transcribeWs == null || !transcribeWs.isOpen())) {
+                startTranscribeLoop(apiKey);
             }
         }
     }
 
-    private synchronized void stopListenerOnly() {
-        listenerSetupComplete = false;
-        listenerInputQueue.clear();
-        if (listenerWs != null) {
+    private synchronized void stopTranscribeOnly() {
+        transcribeSetupComplete = false;
+        latestOwnerMono16k = null;
+        transcribeInputQueue.clear();
+        if (transcribeWs != null) {
             try {
-                listenerWs.disconnect();
+                transcribeWs.disconnect();
             } catch (Throwable ignored) {
             }
-            listenerWs = null;
+            transcribeWs = null;
         }
-        if (listenerThread != null) {
-            listenerThread.interrupt();
-            listenerThread = null;
+        if (transcribeThread != null) {
+            transcribeThread.interrupt();
+            transcribeThread = null;
         }
     }
 
@@ -221,7 +258,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     public synchronized void stopSession() {
         active = false;
         stopSpeakerOnly();
-        stopListenerOnly();
+        stopTranscribeOnly();
     }
 
     // ---- 1. Direct Speaker Voice Live Engine (Selected Model, e.g. gemini-3.8-live) ----
@@ -424,9 +461,12 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                 String txt = inTrans.optString("text", "");
                 if (!txt.trim().isEmpty()) {
                     onBargeIn();
-                    memory.addOrAppendEntry("CALLER", txt, true);
-                    if (sessionState != null) {
-                        sessionState.appendTranscript("Caller", txt);
+                    // Fallback only if parallel gemini-3.5-transcribe-live is not active
+                    if (!transcribeSetupComplete) {
+                        memory.addOrAppendEntry("CALLER", txt, true);
+                        if (sessionState != null) {
+                            sessionState.appendTranscript("Caller", txt);
+                        }
                     }
                 }
             }
@@ -434,9 +474,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             JSONObject outTrans = sc.optJSONObject("outputTranscription");
             if (outTrans != null) {
                 String txt = outTrans.optString("text", "");
-                if (!txt.trim().isEmpty()) {
+                if (!txt.isEmpty()) {
                     memory.addOrAppendEntry("AI", txt, true);
-                    if (sessionState != null) {
+                    if (sessionState != null && !txt.trim().isEmpty()) {
                         sessionState.appendTranscript("AI", txt);
                     }
                 }
@@ -516,12 +556,25 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         return new JSONObject().put("setup", setup).toString();
     }
 
-    // ---- 2. Silent Background Listener during Owner Takeover (gemini-2.5 native audio) ----
+    // ---- 2. Dedicated Full-Call Transcribe Stream (gemini-3.5-transcribe-live, NO systemInstruction) ----
 
-    private void startListenerLoop(final String apiKey) {
-        listenerSetupComplete = false;
-        listenerInputQueue.clear();
-        listenerThread = new Thread(() -> {
+    private synchronized void startTranscribeLoop(final String apiKey) {
+        transcribeSetupComplete = false;
+        sawInputTransForCurrentTurn = false;
+        transcribeInputQueue.clear();
+        if (transcribeWs != null) {
+            try {
+                transcribeWs.disconnect();
+            } catch (Throwable ignored) {
+            }
+            transcribeWs = null;
+        }
+        if (transcribeThread != null) {
+            transcribeThread.interrupt();
+            transcribeThread = null;
+        }
+
+        transcribeThread = new Thread(() -> {
             try {
                 String url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key="
                         + URLEncoder.encode(apiKey, "UTF-8");
@@ -533,68 +586,68 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                     public void onConnected(WebSocket websocket, Map<String, List<String>> headers) {
                         try {
                             JSONObject genConfig = new JSONObject();
-                            genConfig.put("responseModalities", new JSONArray().put("AUDIO"));
+                            genConfig.put("responseModalities", new JSONArray().put("TEXT"));
 
                             JSONObject setup = new JSONObject();
-                            setup.put("model", "models/" + OWNER_LISTENER_MODEL_ID);
+                            setup.put("model", "models/" + TRANSCRIBE_MODEL_ID);
                             setup.put("generationConfig", genConfig);
                             setup.put("inputAudioTranscription", new JSONObject());
                             setup.put("realtimeInputConfig", buildFastVadConfig());
 
                             websocket.sendText(new JSONObject().put("setup", setup).toString());
                         } catch (Throwable t) {
-                            CustomLogger.e(TAG, "Owner listener setup error", t);
+                            CustomLogger.e(TAG, "Transcribe setup error", t);
                         }
                     }
 
                     @Override
                     public void onTextMessage(WebSocket websocket, String text) {
-                        handleListenerJson(text);
+                        handleTranscribeJson(text);
                     }
 
                     @Override
                     public void onBinaryMessage(WebSocket websocket, byte[] binary) {
                         if (binary != null && binary.length > 0) {
-                            handleListenerJson(new String(binary, StandardCharsets.UTF_8));
+                            handleTranscribeJson(new String(binary, StandardCharsets.UTF_8));
                         }
                     }
 
                     @Override
                     public void onError(WebSocket websocket, WebSocketException cause) {
-                        CustomLogger.e(TAG, "Owner listener WS error", cause);
+                        CustomLogger.e(TAG, "Transcribe WS error", cause);
                     }
 
                     @Override
                     public void onDisconnected(WebSocket websocket, WebSocketFrame serverCloseFrame,
                             WebSocketFrame clientCloseFrame, boolean closedByServer) {
-                        listenerSetupComplete = false;
-                        CustomLogger.i(TAG, "Owner listener WS disconnected (byServer=" + closedByServer + ")");
+                        transcribeSetupComplete = false;
+                        CustomLogger.i(TAG, "Transcribe WS disconnected (byServer=" + closedByServer + ")");
                     }
                 });
 
-                this.listenerWs = ws;
+                this.transcribeWs = ws;
                 ws.connect();
 
-                streamQueueAs16kPcm(ws, listenerInputQueue, () -> active && listenerWs == ws,
-                        () -> listenerSetupComplete && sessionState != null && !sessionState.isAiActive());
+                streamQueueAs16kPcm(ws, transcribeInputQueue, () -> active && transcribeWs == ws,
+                        () -> transcribeSetupComplete && sessionState != null && sessionState.isTranscriptBuffering());
             } catch (Throwable t) {
-                CustomLogger.e(TAG, "Owner listener loop stopped", t);
+                CustomLogger.e(TAG, "Transcribe loop stopped", t);
             } finally {
-                listenerSetupComplete = false;
+                transcribeSetupComplete = false;
             }
-        }, "DualOwnerListenerThread");
-        listenerThread.start();
+        }, "DualParallelTranscribeThread");
+        transcribeThread.start();
     }
 
-    private void handleListenerJson(String rawText) {
+    private void handleTranscribeJson(String rawText) {
         if (rawText == null || rawText.isEmpty()) {
             return;
         }
         try {
             JSONObject data = new JSONObject(rawText);
             if (data.has("setupComplete")) {
-                listenerSetupComplete = true;
-                CustomLogger.i(TAG, "Owner silent listener ready (" + OWNER_LISTENER_MODEL_ID + ")");
+                transcribeSetupComplete = true;
+                CustomLogger.i(TAG, "Parallel STT ready (" + TRANSCRIBE_MODEL_ID + ")");
                 return;
             }
 
@@ -603,18 +656,49 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                 return;
             }
 
+            boolean isAiTurn = sessionState != null && sessionState.isAiActive();
+            String role = isAiTurn ? "CALLER" : "OWNER";
+            String label = isAiTurn ? "Caller" : "Owner/Call";
+
             JSONObject inTrans = sc.optJSONObject("inputTranscription");
             if (inTrans != null) {
                 String txt = inTrans.optString("text", "");
-                if (!txt.trim().isEmpty()) {
-                    memory.addOrAppendEntry("OWNER", txt, true);
-                    if (sessionState != null) {
-                        sessionState.appendTranscript("Owner/Call", txt);
+                if (!txt.isEmpty()) {
+                    sawInputTransForCurrentTurn = true;
+                    memory.addOrAppendEntry(role, txt, true);
+                    if (sessionState != null && !txt.trim().isEmpty()) {
+                        sessionState.appendTranscript(label, txt);
                     }
                 }
             }
+
+            if (!sawInputTransForCurrentTurn) {
+                JSONObject modelTurn = sc.optJSONObject("modelTurn");
+                if (modelTurn != null) {
+                    JSONArray parts = modelTurn.optJSONArray("parts");
+                    if (parts != null) {
+                        for (int i = 0; i < parts.length(); i++) {
+                            JSONObject part = parts.optJSONObject(i);
+                            if (part == null || part.optBoolean("thought", false)) {
+                                continue;
+                            }
+                            String txt = part.optString("text", "");
+                            if (!txt.isEmpty()) {
+                                memory.addOrAppendEntry(role, txt, true);
+                                if (sessionState != null && !txt.trim().isEmpty()) {
+                                    sessionState.appendTranscript(label, txt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (sc.optBoolean("turnComplete", false)) {
+                sawInputTransForCurrentTurn = false;
+            }
         } catch (Throwable t) {
-            CustomLogger.e(TAG, "Error parsing owner listener JSON", t);
+            CustomLogger.e(TAG, "Error parsing transcribe JSON", t);
         }
     }
 
@@ -644,8 +728,13 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                 }
                 continue;
             }
-            byte[] mono = PcmResampler.toMono(chunk.data, chunk.data.length, chunk.channels);
-            byte[] pcm16k = PcmResampler.resampleMono(mono, mono.length, chunk.sampleRate, GEMINI_INPUT_RATE);
+            byte[] pcm16k;
+            if (chunk.sampleRate == GEMINI_INPUT_RATE && chunk.channels == 1) {
+                pcm16k = chunk.data;
+            } else {
+                byte[] mono = PcmResampler.toMono(chunk.data, chunk.data.length, chunk.channels);
+                pcm16k = PcmResampler.resampleMono(mono, mono.length, chunk.sampleRate, GEMINI_INPUT_RATE);
+            }
             if (pcm16k.length > 0) {
                 batch16k.write(pcm16k, 0, pcm16k.length);
                 if (batch16k.size() >= CHUNK_BATCH_BYTES_16K && canSend.get()) {

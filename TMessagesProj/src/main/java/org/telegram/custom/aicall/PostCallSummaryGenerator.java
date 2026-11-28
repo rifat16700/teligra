@@ -121,6 +121,7 @@ public final class PostCallSummaryGenerator {
             int account,
             long callId,
             boolean uploadToSavedMessages) {
+        transcribeWavToChatEntriesIfNeeded(record);
         SummaryResult result = generateWithSelectedAiOrFallback(record, aiPhaseSummaries, ownerPhaseSummaries);
         record.detailedSummary = result.textSummary;
         record.summaryAudioFilePath = result.voiceWavPath;
@@ -266,6 +267,181 @@ public final class PostCallSummaryGenerator {
             }
         }
         return buildLocalMergedCallerData(existing, historyNotes);
+    }
+
+    private static void transcribeWavToChatEntriesIfNeeded(AiCallHistoryStore.CallRecord record) {
+        if (record == null || record.audioFilePath == null || record.audioFilePath.isEmpty()) {
+            return;
+        }
+        String apiKey = AiCallConfig.getInstance().getApiKey();
+        if (apiKey.isEmpty() || !ApplicationLoader.isNetworkOnline()) {
+            return;
+        }
+        File wavFile = new File(record.audioFilePath);
+        if (!wavFile.exists() || wavFile.length() < 16000L) {
+            return;
+        }
+
+        int speechEntries = 0;
+        boolean hasAiEntry = false;
+        if (record.messages != null) {
+            for (CallContextMemory.ChatEntry e : record.messages) {
+                if ("SYSTEM".equals(e.role)) continue;
+                speechEntries++;
+                if ("AI".equals(e.role)) hasAiEntry = true;
+            }
+        }
+        boolean needsFullRecovery = (speechEntries < 2) || !hasAiEntry || record.handoverCount > 0;
+        if (!needsFullRecovery) {
+            return;
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            byte[] wav16k = loadWavDownsampled16k(wavFile, 12 * 1024 * 1024);
+            if (wav16k == null || wav16k.length <= 44) {
+                return;
+            }
+
+            String urlStr = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key="
+                    + URLEncoder.encode(apiKey, "UTF-8");
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(35000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setDoOutput(true);
+
+            String prompt = "Transcribe EVERY spoken turn in this phone call recording accurately in the exact spoken language (Bengali script, Banglish, or English). "
+                    + "Output ONLY a valid JSON array with no markdown: "
+                    + "[{\"role\":\"CALLER\"|\"OWNER\"|\"AI\",\"text\":\"...\"}]. "
+                    + "Caller name is " + (record.peerName != null ? record.peerName : "Caller") + ". "
+                    + "If no intelligible speech exists, return [].";
+
+            JSONArray parts = new JSONArray();
+            parts.put(new JSONObject().put("text", prompt));
+            parts.put(new JSONObject().put("inlineData", new JSONObject()
+                    .put("mimeType", "audio/wav")
+                    .put("data", Base64.encodeToString(wav16k, Base64.NO_WRAP))));
+
+            JSONObject body = new JSONObject();
+            body.put("contents", new JSONArray().put(new JSONObject().put("parts", parts)));
+
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            }
+
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                StringBuilder resp = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        resp.append(line);
+                    }
+                }
+                JSONObject json = new JSONObject(resp.toString());
+                JSONArray candidates = json.optJSONArray("candidates");
+                if (candidates != null && candidates.length() > 0) {
+                    JSONObject content = candidates.optJSONObject(0).optJSONObject("content");
+                    JSONArray outParts = content != null ? content.optJSONArray("parts") : null;
+                    if (outParts != null && outParts.length() > 0) {
+                        String raw = outParts.optJSONObject(0).optString("text", "").trim();
+                        int startIdx = raw.indexOf('[');
+                        int endIdx = raw.lastIndexOf(']');
+                        if (startIdx >= 0 && endIdx > startIdx) {
+                            JSONArray turns = new JSONArray(raw.substring(startIdx, endIdx + 1));
+                            if (turns.length() > 0) {
+                                List<CallContextMemory.ChatEntry> recovered = new ArrayList<>();
+                                long baseTs = record.startedAtMs > 0L ? record.startedAtMs : System.currentTimeMillis();
+                                for (int i = 0; i < turns.length(); i++) {
+                                    JSONObject tObj = turns.optJSONObject(i);
+                                    if (tObj == null) continue;
+                                    String r = tObj.optString("role", "CALLER").toUpperCase();
+                                    if (!"CALLER".equals(r) && !"OWNER".equals(r) && !"AI".equals(r)) {
+                                        r = "CALLER";
+                                    }
+                                    String txt = tObj.optString("text", "").trim();
+                                    if (!txt.isEmpty()) {
+                                        recovered.add(new CallContextMemory.ChatEntry(r, txt, baseTs + (i * 1500L)));
+                                    }
+                                }
+                                if (!recovered.isEmpty()) {
+                                    record.messages = recovered;
+                                    CustomLogger.i(TAG, "Recovered " + recovered.size() + " full-call transcript turns from WAV.");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            CustomLogger.e(TAG, "Post-call WAV transcript recovery failed; keeping live transcript", t);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static byte[] loadWavDownsampled16k(File wavFile, int maxOutBytes) {
+        try (FileInputStream fis = new FileInputStream(wavFile)) {
+            byte[] hdr = new byte[44];
+            if (fis.read(hdr) < 44) return null;
+            int srcRate = ((hdr[24] & 0xFF))
+                    | ((hdr[25] & 0xFF) << 8)
+                    | ((hdr[26] & 0xFF) << 16)
+                    | ((hdr[27] & 0xFF) << 24);
+            if (srcRate <= 0) srcRate = 48000;
+
+            ByteArrayOutputStream pcmAll = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = fis.read(buf)) > 0) {
+                pcmAll.write(buf, 0, n);
+                if (pcmAll.size() > 42 * 1024 * 1024) break;
+            }
+            byte[] srcPcm = pcmAll.toByteArray();
+            byte[] pcm16k = PcmResampler.resampleMono(srcPcm, srcPcm.length, srcRate, 16000);
+            if (pcm16k.length <= 320 || pcm16k.length + 44 > maxOutBytes) {
+                return null;
+            }
+
+            int dataLen = pcm16k.length;
+            int totalDataLen = dataLen + 36;
+            int byteRate = 16000 * 2;
+            byte[] out = new byte[44 + dataLen];
+            out[0] = 'R'; out[1] = 'I'; out[2] = 'F'; out[3] = 'F';
+            out[4] = (byte) (totalDataLen & 0xFF);
+            out[5] = (byte) ((totalDataLen >> 8) & 0xFF);
+            out[6] = (byte) ((totalDataLen >> 16) & 0xFF);
+            out[7] = (byte) ((totalDataLen >> 24) & 0xFF);
+            out[8] = 'W'; out[9] = 'A'; out[10] = 'V'; out[11] = 'E';
+            out[12] = 'f'; out[13] = 'm'; out[14] = 't'; out[15] = ' ';
+            out[16] = 16;
+            out[20] = 1;
+            out[22] = 1;
+            out[24] = (byte) (16000 & 0xFF);
+            out[25] = (byte) ((16000 >> 8) & 0xFF);
+            out[26] = (byte) ((16000 >> 16) & 0xFF);
+            out[27] = (byte) ((16000 >> 24) & 0xFF);
+            out[28] = (byte) (byteRate & 0xFF);
+            out[29] = (byte) ((byteRate >> 8) & 0xFF);
+            out[30] = (byte) ((byteRate >> 16) & 0xFF);
+            out[31] = (byte) ((byteRate >> 24) & 0xFF);
+            out[32] = 2;
+            out[34] = 16;
+            out[36] = 'd'; out[37] = 'a'; out[38] = 't'; out[39] = 'a';
+            out[40] = (byte) (dataLen & 0xFF);
+            out[41] = (byte) ((dataLen >> 8) & 0xFF);
+            out[42] = (byte) ((dataLen >> 16) & 0xFF);
+            out[43] = (byte) ((dataLen >> 24) & 0xFF);
+            System.arraycopy(pcm16k, 0, out, 44, dataLen);
+            return out;
+        } catch (Throwable t) {
+            CustomLogger.e(TAG, "Failed preparing 16k WAV for transcript recovery", t);
+            return null;
+        }
     }
 
     private static String buildLocalMergedCallerData(String oldData, List<CallerProfileStore.HistoryNote> notes) {

@@ -79,19 +79,33 @@ public final class CallContextMemory {
     }
 
     public synchronized void addOrAppendEntry(String role, String text, boolean mergeWithLastSameRole) {
-        if (text == null || text.trim().isEmpty())
+        if (text == null || text.isEmpty())
             return;
-        String clean = text.trim();
         if (mergeWithLastSameRole && !entries.isEmpty()) {
             int lastIdx = entries.size() - 1;
             ChatEntry last = entries.get(lastIdx);
             if (last.role.equals(role)) {
-                String merged = last.text + (last.text.endsWith(" ") ? "" : " ") + clean;
-                entries.set(lastIdx, new ChatEntry(role, merged, System.currentTimeMillis()));
+                long now = System.currentTimeMillis();
+                boolean gapPause = (now - last.timestampMs) >= 1200L;
+                boolean needsSpace = false;
+                if (gapPause && !last.text.isEmpty()
+                        && !Character.isWhitespace(last.text.charAt(last.text.length() - 1))) {
+                    char first = text.charAt(0);
+                    if (!Character.isWhitespace(first) && ".,?!।:;".indexOf(first) < 0) {
+                        needsSpace = true;
+                    }
+                }
+                String merged = last.text + (needsSpace ? " " : "") + text;
+                if (merged.trim().isEmpty())
+                    return;
+                entries.set(lastIdx, new ChatEntry(role, merged, now));
                 notifyListeners();
                 return;
             }
         }
+        String clean = text.trim();
+        if (clean.isEmpty())
+            return;
         entries.add(new ChatEntry(role, clean, System.currentTimeMillis()));
         notifyListeners();
     }
