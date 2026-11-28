@@ -115,6 +115,7 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         state.setCallId(callId);
         state.setAccount(account);
         state.setPeerUserId(userId);
+        state.setVideo(service.isCallingVideo());
         state.setMode(AiCallSessionState.Mode.RINGING_TIMER);
 
         String peerName = user != null ? ContactsController.formatName(user.first_name, user.last_name) : "Caller";
@@ -132,6 +133,7 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
             long callId = service.getCallID();
             if (callId != 0L) state.setCallId(callId);
             state.setAccount(service.getAccount());
+            state.setVideo(service.isCallingVideo());
             TLRPC.User user = service.getUser();
             if (user != null) {
                 state.setPeerUserId(user.id);
@@ -166,10 +168,15 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     }
 
     public synchronized void prepareAiOutgoingCall(long userId, String goal) {
+        prepareAiOutgoingCall(userId, goal, false);
+    }
+
+    public synchronized void prepareAiOutgoingCall(long userId, String goal, boolean video) {
         this.pendingAiOutgoingUserId = userId;
         this.pendingAiOutgoingGoal = goal == null ? "" : goal.trim();
+        state.setVideo(video);
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(true);
-        CustomLogger.i(TAG, "Prepared AI outgoing call for userId=" + userId);
+        CustomLogger.i(TAG, "Prepared AI outgoing call for userId=" + userId + " | video=" + video);
     }
 
     public synchronized void onVoipServiceOutgoingCall(VoIPService service) {
@@ -181,6 +188,7 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
             long callId = service.getCallID();
             if (callId != 0L) state.setCallId(callId);
             state.setAccount(service.getAccount());
+            state.setVideo(service.isCallingVideo());
             TLRPC.User user = service.getUser();
             if (user != null) {
                 userId = user.id;

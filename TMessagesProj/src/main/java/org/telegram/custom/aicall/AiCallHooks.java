@@ -8,6 +8,7 @@ import android.os.Build;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
@@ -27,6 +28,7 @@ import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.ItemOptions;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.UItem;
 import org.telegram.ui.Components.voip.VoIPHelper;
@@ -44,6 +46,9 @@ public final class AiCallHooks {
     public static final int SAVED_MESSAGES_ARCHIVE_ITEM_ID = 9009;
     public static final int CHAT_MENU_AI_CALL_ID = 9010;
     public static final int CHAT_MENU_CALLER_DATA_ID = 9011;
+    public static final int PROFILE_MENU_AI_CALL_ID = 9012;
+    public static final int PROFILE_MENU_CALLER_DATA_ID = 9013;
+    public static final int PROFILE_MENU_AI_VIDEO_CALL_ID = 9014;
 
     private AiCallHooks() {}
 
@@ -170,9 +175,55 @@ public final class AiCallHooks {
         return s.startsWith(CallContextMemory.HIDDEN_TAG);
     }
 
-    public static void onVoipFragmentAttached(Context context, ViewGroup windowView) {
+    public static void onVoipFragmentAttached(Context context, ViewGroup windowView, View remoteVideoView) {
         if (context == null || windowView == null) return;
-        windowView.addView(new AiCallOverlayView(context));
+        AiAudioBridge.getInstance().setRemoteVideoView(remoteVideoView);
+        windowView.addView(new AiCallOverlayView(context),
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
+    }
+
+    public static org.webrtc.VideoCapturer createAiVideoCapturerIfActive() {
+        AiCallConfig config = AiCallConfig.getInstance();
+        AiCallSessionState state = AiCallController.getInstance().getState();
+        if (config.isAiVideoAvatarEnabled() && state != null && state.isAiActive()) {
+            return new AiCartoonVideoCapturer();
+        }
+        return null;
+    }
+
+    public static void onProfileMenuCreated(TLRPC.User user, ActionBarMenuItem otherItem) {
+        if (user == null || user.bot || user.self || otherItem == null) return;
+        otherItem.addSubItem(PROFILE_MENU_AI_CALL_ID, R.drawable.msg_callback, "Call by AI");
+        otherItem.addSubItem(PROFILE_MENU_AI_VIDEO_CALL_ID, R.drawable.msg_videocall, "Video Call by AI");
+        otherItem.addSubItem(PROFILE_MENU_CALLER_DATA_ID, R.drawable.msg_info, "AI Caller Data & History");
+    }
+
+    public static boolean onProfileMenuItemClick(BaseFragment fragment, TLRPC.User user, int itemId) {
+        if (fragment == null || user == null || user.bot || user.self) return false;
+        if (itemId == PROFILE_MENU_AI_CALL_ID) {
+            showInChatAiCallDialog(fragment, user, false);
+            return true;
+        }
+        if (itemId == PROFILE_MENU_AI_VIDEO_CALL_ID) {
+            showInChatAiCallDialog(fragment, user, true);
+            return true;
+        }
+        if (itemId == PROFILE_MENU_CALLER_DATA_ID) {
+            String name = ContactsController.formatName(user.first_name, user.last_name);
+            fragment.presentFragment(new AiCallerProfileActivity(user.id, name));
+            return true;
+        }
+        return false;
+    }
+
+    public static void onProfilePhoneOptions(final BaseFragment fragment, final TLRPC.User user, ItemOptions o) {
+        if (fragment == null || user == null || user.bot || user.self || o == null) return;
+        o.add(R.drawable.msg_callback, "Call by AI (Voice)", () -> showInChatAiCallDialog(fragment, user, false));
+        o.add(R.drawable.msg_videocall, "Video Call by AI (Avatar)", () -> showInChatAiCallDialog(fragment, user, true));
+        o.add(R.drawable.msg_info, "AI Caller Data & History", () -> {
+            String name = ContactsController.formatName(user.first_name, user.last_name);
+            fragment.presentFragment(new AiCallerProfileActivity(user.id, name));
+        });
     }
 
     public static void onChatMenuCreated(long dialogId, long selfUserId, TLRPC.User currentUser, ActionBarMenu menu, ActionBarMenuItem headerItem) {
@@ -193,18 +244,19 @@ public final class AiCallHooks {
         }
         if (currentUser != null && !currentUser.bot && !currentUser.self) {
             if (itemId == CHAT_MENU_AI_CALL_ID) {
-                showInChatAiCallDialog(fragment, currentUser);
+                showInChatAiCallDialog(fragment, currentUser, false);
                 return true;
             }
             if (itemId == CHAT_MENU_CALLER_DATA_ID) {
-                showInChatCallerDataDialog(fragment, currentUser);
+                String name = ContactsController.formatName(currentUser.first_name, currentUser.last_name);
+                fragment.presentFragment(new AiCallerProfileActivity(currentUser.id, name));
                 return true;
             }
         }
         return false;
     }
 
-    private static void showInChatAiCallDialog(final BaseFragment fragment, final TLRPC.User user) {
+    private static void showInChatAiCallDialog(final BaseFragment fragment, final TLRPC.User user, final boolean video) {
         Context context = fragment.getContext();
         if (context == null || fragment.getParentActivity() == null) return;
 
@@ -223,12 +275,12 @@ public final class AiCallHooks {
 
         String name = ContactsController.formatName(user.first_name, user.last_name);
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle("AI Call -> " + name);
+        builder.setTitle((video ? "AI Video Call -> " : "AI Call -> ") + name);
         builder.setView(box);
         builder.setPositiveButton("Start AI Call", (d, w) -> {
             String goal = goalInput.getText() != null ? goalInput.getText().toString().trim() : "";
-            AiCallController.getInstance().prepareAiOutgoingCall(user.id, goal);
-            VoIPHelper.startCall(user, false, false, fragment.getParentActivity(), null, AccountInstance.getInstance(UserConfig.selectedAccount));
+            AiCallController.getInstance().prepareAiOutgoingCall(user.id, goal, video);
+            VoIPHelper.startCall(user, video, video, fragment.getParentActivity(), null, AccountInstance.getInstance(UserConfig.selectedAccount));
         });
         builder.setNegativeButton("Cancel", null);
         fragment.showDialog(builder.create());

@@ -17,21 +17,23 @@ import android.widget.TextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
-import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
- * Native Telegram Calls-style Archive for AI & Handover Calls (#nc-call-r).
- * Grouped & indexed by serial ID while presenting a clean Telegram-grade list
- * of recorded calls, transcripts, and Bengali AI summaries.
+ * Native Telegram Calls-style Archive grouped by Caller (1 row per caller).
+ * Tapping a caller opens AiCallerProfileActivity showing Caller Data,
+ * learned History Data, "Call by AI", and every recorded call with that person.
  */
 public class AiCallHistoryActivity extends BaseFragment {
 
@@ -41,6 +43,17 @@ public class AiCallHistoryActivity extends BaseFragment {
     private static final int[] AVATAR_BOTTOM = {
             0xFF2D6CE0, 0xFF6B3FD4, 0xFF0A8F63, 0xFFD97218, 0xFFC2326D, 0xFF0D83A8
     };
+
+    private static final class CallerGroup {
+        final long peerUserId;
+        final String peerName;
+        final List<AiCallHistoryStore.CallRecord> records = new ArrayList<>();
+
+        CallerGroup(long peerUserId, String peerName) {
+            this.peerUserId = peerUserId;
+            this.peerName = peerName;
+        }
+    }
 
     private LinearLayout listContainer;
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("dd MMM, HH:mm", Locale.US);
@@ -74,7 +87,7 @@ public class AiCallHistoryActivity extends BaseFragment {
         root.addView(listContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
-        info.setText("Tap a call to listen to the recording, read the full conversation transcript, or view the Bengali AI voice & text summary. Long-press to remove.");
+        info.setText("Calls are grouped by caller. Tap any contact to view all their call recordings, Bengali summaries, Caller Data, and past call history.");
         root.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         reloadList();
@@ -85,6 +98,7 @@ public class AiCallHistoryActivity extends BaseFragment {
     @Override
     public void onResume() {
         super.onResume();
+        PostCallSummaryGenerator.retryPendingJobsAsync();
         reloadList();
     }
 
@@ -96,13 +110,27 @@ public class AiCallHistoryActivity extends BaseFragment {
         listContainer.removeAllViews();
 
         List<AiCallHistoryStore.CallRecord> records = AiCallHistoryStore.loadAllRecords();
-        if (actionBar != null) {
-            actionBar.setSubtitle(records.isEmpty()
-                    ? "Recordings & Bengali Summaries"
-                    : records.size() + (records.size() == 1 ? " recorded call" : " recorded calls"));
+        Map<String, CallerGroup> grouped = new LinkedHashMap<>();
+        for (AiCallHistoryStore.CallRecord r : records) {
+            String key = r.peerUserId != 0L
+                    ? ("id_" + r.peerUserId)
+                    : ("name_" + (r.peerName == null ? "caller" : r.peerName.trim().toLowerCase(Locale.US)));
+            CallerGroup group = grouped.get(key);
+            if (group == null) {
+                group = new CallerGroup(r.peerUserId, r.peerName != null && !r.peerName.trim().isEmpty() ? r.peerName.trim() : "Caller");
+                grouped.put(key, group);
+            }
+            group.records.add(r);
         }
 
-        if (records.isEmpty()) {
+        List<CallerGroup> groups = new ArrayList<>(grouped.values());
+        if (actionBar != null) {
+            actionBar.setSubtitle(groups.isEmpty()
+                    ? "Recordings & Bengali Summaries"
+                    : groups.size() + (groups.size() == 1 ? " contact" : " contacts") + " · " + records.size() + " calls");
+        }
+
+        if (groups.isEmpty()) {
             listContainer.setBackgroundColor(Color.TRANSPARENT);
 
             LinearLayout emptyWrap = new LinearLayout(context);
@@ -130,7 +158,7 @@ public class AiCallHistoryActivity extends BaseFragment {
             emptyWrap.addView(emptyTitle);
 
             TextView emptySub = new TextView(context);
-            emptySub.setText("Completed calls handled by AI will appear here with recordings, live chat transcripts, and Bengali summaries.");
+            emptySub.setText("Completed calls will appear here grouped per caller with recordings, Bengali summaries, and caller history.");
             emptySub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             emptySub.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             emptySub.setGravity(Gravity.CENTER);
@@ -143,8 +171,10 @@ public class AiCallHistoryActivity extends BaseFragment {
 
         listContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
 
-        for (int i = 0; i < records.size(); i++) {
-            final AiCallHistoryStore.CallRecord record = records.get(i);
+        for (int i = 0; i < groups.size(); i++) {
+            final CallerGroup group = groups.get(i);
+            final AiCallHistoryStore.CallRecord latest = group.records.get(0);
+            int callCount = group.records.size();
 
             LinearLayout row = new LinearLayout(context);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -152,15 +182,15 @@ public class AiCallHistoryActivity extends BaseFragment {
             row.setBackground(Theme.getSelectorDrawable(true));
             row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(11), AndroidUtilities.dp(16), AndroidUtilities.dp(11));
 
-            // 50dp Telegram Gradient Avatar + subtle status badge
+            // 50dp Telegram Gradient Avatar + Call Count Badge
             FrameLayout avatarWrap = new FrameLayout(context);
             TextView avatar = new TextView(context);
-            avatar.setText(getInitials(record.peerName));
+            avatar.setText(getInitials(group.peerName));
             avatar.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
             avatar.setTypeface(AndroidUtilities.bold());
             avatar.setTextColor(Color.WHITE);
             avatar.setGravity(Gravity.CENTER);
-            int cIdx = Math.abs((record.peerName != null ? record.peerName.hashCode() : 0)) % AVATAR_TOP.length;
+            int cIdx = Math.abs(group.peerName.hashCode()) % AVATAR_TOP.length;
             GradientDrawable circle = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
                     new int[]{AVATAR_TOP[cIdx], AVATAR_BOTTOM[cIdx]});
@@ -168,18 +198,23 @@ public class AiCallHistoryActivity extends BaseFragment {
             avatar.setBackground(circle);
             avatarWrap.addView(avatar, LayoutHelper.createFrame(50, 50));
 
-            View badge = new View(context);
+            TextView badge = new TextView(context);
+            badge.setText(callCount > 99 ? "99+" : String.valueOf(callCount));
+            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10);
+            badge.setTypeface(AndroidUtilities.bold());
+            badge.setTextColor(Color.WHITE);
+            badge.setGravity(Gravity.CENTER);
+            badge.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), 0);
             GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setShape(GradientDrawable.OVAL);
-            boolean hasVoiceSummary = record.summaryAudioFilePath != null && !record.summaryAudioFilePath.isEmpty();
-            badgeBg.setColor(hasVoiceSummary ? 0xFF2AABEE : 0xFF10B981);
+            badgeBg.setCornerRadius(AndroidUtilities.dp(10));
+            badgeBg.setColor(0xFF2AABEE);
             badgeBg.setStroke(AndroidUtilities.dp(2), Theme.getColor(Theme.key_windowBackgroundWhite));
             badge.setBackground(badgeBg);
-            avatarWrap.addView(badge, LayoutHelper.createFrame(14, 14, Gravity.BOTTOM | Gravity.END));
+            avatarWrap.addView(badge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 18, Gravity.BOTTOM | Gravity.END));
 
-            row.addView(avatarWrap, LayoutHelper.createLinear(50, 50, 0, 0, 14, 0));
+            row.addView(avatarWrap, LayoutHelper.createLinear(52, 52, 0, 0, 12, 0));
 
-            // Middle content column
+            // Right content column
             LinearLayout col = new LinearLayout(context);
             col.setOrientation(LinearLayout.VERTICAL);
             row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
@@ -190,7 +225,7 @@ public class AiCallHistoryActivity extends BaseFragment {
             col.addView(topRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
             TextView nameView = new TextView(context);
-            nameView.setText(record.peerName != null && !record.peerName.isEmpty() ? record.peerName : "Caller");
+            nameView.setText(group.peerName);
             nameView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             nameView.setTypeface(AndroidUtilities.bold());
             nameView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
@@ -199,14 +234,14 @@ public class AiCallHistoryActivity extends BaseFragment {
             topRow.addView(nameView, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
 
             TextView timeView = new TextView(context);
-            timeView.setText(timeFmt.format(new Date(record.startedAtMs)));
+            timeView.setText(timeFmt.format(new Date(latest.startedAtMs)));
             timeView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
             timeView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             topRow.addView(timeView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
-            String preview = record.detailedSummary == null ? "" : record.detailedSummary.trim().replace('\n', ' ');
+            String preview = latest.detailedSummary == null ? "" : latest.detailedSummary.trim().replace('\n', ' ');
             TextView summaryLine = new TextView(context);
-            summaryLine.setText(preview.isEmpty() ? "Tap to view transcript & Bengali summary" : preview);
+            summaryLine.setText(preview.isEmpty() ? "Tap to open Caller Hub & call summaries" : preview);
             summaryLine.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             summaryLine.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             summaryLine.setSingleLine(true);
@@ -214,38 +249,20 @@ public class AiCallHistoryActivity extends BaseFragment {
             col.addView(summaryLine, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
 
             TextView metaLine = new TextView(context);
-            StringBuilder meta = new StringBuilder();
-            meta.append(formatDuration(record.durationSec));
-            if (record.handoverCount > 0) {
-                meta.append(" · ").append(record.handoverCount).append(" handover").append(record.handoverCount > 1 ? "s" : "");
-            }
-            if (record.serialId != null && !record.serialId.isEmpty()) {
-                meta.append(" · #").append(record.serialId);
-            }
-            metaLine.setText(meta.toString());
+            metaLine.setText(callCount + (callCount == 1 ? " call" : " calls")
+                    + " · Last: " + formatDuration(latest.durationSec)
+                    + (latest.handoverCount > 0 ? " · Handovers: " + latest.handoverCount : ""));
             metaLine.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
             metaLine.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
             metaLine.setSingleLine(true);
             metaLine.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(metaLine, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 3, 0, 0));
 
-            row.setOnClickListener(v -> presentFragment(new AiCallDetailActivity(record)));
-            row.setOnLongClickListener(v -> {
-                AlertDialog.Builder b = new AlertDialog.Builder(context);
-                b.setTitle("Delete Call Record");
-                b.setMessage("Remove call with " + record.peerName + " (" + record.serialId + ") from AI Call Archive?");
-                b.setPositiveButton("Delete", (d, w) -> {
-                    AiCallHistoryStore.deleteRecord(record.serialId);
-                    reloadList();
-                });
-                b.setNegativeButton("Cancel", null);
-                showDialog(b.create());
-                return true;
-            });
+            row.setOnClickListener(v -> presentFragment(new AiCallerProfileActivity(group.peerUserId, group.peerName)));
 
             listContainer.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-            if (i < records.size() - 1) {
+            if (i < groups.size() - 1) {
                 View div = new View(context);
                 div.setBackgroundColor(Theme.getColor(Theme.key_divider));
                 LinearLayout.LayoutParams divLp = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1);

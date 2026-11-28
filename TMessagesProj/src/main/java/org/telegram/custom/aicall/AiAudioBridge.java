@@ -1,8 +1,11 @@
 package org.telegram.custom.aicall;
 
+import android.view.View;
+
 import org.telegram.custom.utils.CustomLogger;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
@@ -32,8 +35,22 @@ public final class AiAudioBridge {
     private final byte[] recordScratch = new byte[SCRATCH_MAX_BYTES];
     private final byte[] lastAiFrame = new byte[SCRATCH_MAX_BYTES];
     private volatile int lastAiFrameLen = 0;
+    private volatile float currentAiVoiceLevel = 0f;
+    private WeakReference<View> remoteVideoViewRef = new WeakReference<>(null);
 
     private AiAudioBridge() {}
+
+    public void setRemoteVideoView(View view) {
+        this.remoteVideoViewRef = new WeakReference<>(view);
+    }
+
+    public View getRemoteVideoView() {
+        return remoteVideoViewRef != null ? remoteVideoViewRef.get() : null;
+    }
+
+    public float getCurrentAiVoiceLevel() {
+        return currentAiVoiceLevel;
+    }
 
     public static synchronized AiAudioBridge getInstance() {
         if (instance == null) {
@@ -160,6 +177,8 @@ public final class AiAudioBridge {
         localTestProvider.stopSession();
         aiOutputBuffer.clear();
         lastAiFrameLen = 0;
+        currentAiVoiceLevel = 0f;
+        remoteVideoViewRef = new WeakReference<>(null);
         return recorder.stopAndFinalize();
     }
 
@@ -233,6 +252,7 @@ public final class AiAudioBridge {
             int monoLen = Math.min(monoAi.length, SCRATCH_MAX_BYTES);
             System.arraycopy(monoAi, 0, lastAiFrame, 0, monoLen);
             lastAiFrameLen = monoLen;
+            currentAiVoiceLevel = computeRmsLevel(monoAi, monoLen);
 
             byteBuffer.position(0);
             byteBuffer.put(recordScratch, 0, len);
@@ -242,6 +262,7 @@ public final class AiAudioBridge {
                 recorder.onLocalPcm(monoAi, monoLen, sampleRate);
             }
         } else {
+            currentAiVoiceLevel = 0f;
             boolean needCopy = state.isRecordingActive() || (sessionProvider == dualOrchestrator && state.isTranscriptBuffering());
             if (needCopy) {
                 byteBuffer.position(0);
@@ -256,5 +277,20 @@ public final class AiAudioBridge {
                 }
             }
         }
+    }
+
+    private static float computeRmsLevel(byte[] pcm16, int len) {
+        if (pcm16 == null || len < 2) {
+            return 0f;
+        }
+        int samples = len / 2;
+        double sumSq = 0.0;
+        for (int i = 0; i + 1 < len; i += 2) {
+            short s = (short) ((pcm16[i] & 0xFF) | (pcm16[i + 1] << 8));
+            sumSq += (double) s * s;
+        }
+        double rms = Math.sqrt(sumSq / Math.max(1, samples));
+        float level = (float) (rms / 5200.0);
+        return Math.max(0f, Math.min(1f, level));
     }
 }

@@ -2759,6 +2759,10 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                     }
                 } else if (id == call_item || id == video_call_item) {
                     onCallClicked(id == video_call_item);
+                // CUSTOM_HOOK_START
+                } else if (org.telegram.custom.aicall.AiCallHooks.onProfileMenuItemClick(ProfileActivity.this, getMessagesController().getUser(userId), id)) {
+                    return;
+                // CUSTOM_HOOK_END
                 } else if (id == search_members) {
                     Bundle args = new Bundle();
                     args.putLong("chat_id", chatId);
@@ -7588,6 +7592,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                             VoIPHelper.startCall(user, true, userInfo != null && userInfo.video_calls_available, getParentActivity(), userInfo, getAccountInstance());
                         });
                     }
+                    // CUSTOM_HOOK_START
+                    org.telegram.custom.aicall.AiCallHooks.onProfilePhoneOptions(ProfileActivity.this, user, o);
+                    // CUSTOM_HOOK_END
                 }
                 if (!isFragmentPhoneNumber) {
                     o.add(R.drawable.msg_calls_regular, getString(R.string.Call), () -> {
@@ -12430,6 +12437,9 @@ public class ProfileActivity extends BaseFragment implements NotificationCenter.
                 if (!isBot && getContactsController().contactsDict.get(userId) != null) {
                     otherItem.addSubItem(add_shortcut, R.drawable.msg_home, LocaleController.getString(R.string.AddShortcut));
                 }
+                // CUSTOM_HOOK_START
+                org.telegram.custom.aicall.AiCallHooks.onProfileMenuCreated(user, otherItem);
+                // CUSTOM_HOOK_END
             }
         } else if (chatId != 0) {
             TLRPC.Chat chat = getMessagesController().getChat(chatId);

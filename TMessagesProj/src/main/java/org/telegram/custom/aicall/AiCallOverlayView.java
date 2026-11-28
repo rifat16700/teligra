@@ -66,6 +66,28 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
     private boolean isMinimized = false;
 
+    private final Runnable stateWatcherRunnable = new Runnable() {
+        @Override
+        public void run() {
+            AiCallSessionState state = AiCallController.getInstance().getState();
+            boolean shouldShow = state != null && state.getMode() != AiCallSessionState.Mode.IDLE;
+            if (shouldShow) {
+                if (getVisibility() != VISIBLE) {
+                    showOverlay();
+                } else {
+                    refreshHeaderAndControls();
+                }
+            } else {
+                if (getVisibility() == VISIBLE) {
+                    hideOverlay();
+                }
+            }
+            if (isAttachedToWindow()) {
+                AndroidUtilities.runOnUIThread(this, 450L);
+            }
+        }
+    };
+
     private final Runnable uiTickRunnable = new Runnable() {
         @Override
         public void run() {
@@ -82,6 +104,21 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         setFocusable(true);
         setVisibility(GONE);
         buildUi(context);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        AndroidUtilities.cancelRunOnUIThread(stateWatcherRunnable);
+        AndroidUtilities.runOnUIThread(stateWatcherRunnable, 120L);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        AndroidUtilities.cancelRunOnUIThread(stateWatcherRunnable);
+        AndroidUtilities.cancelRunOnUIThread(uiTickRunnable);
+        AiAudioBridge.getInstance().getMemory().removeListener(this);
+        super.onDetachedFromWindow();
     }
 
     private void buildUi(Context context) {
@@ -307,6 +344,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         isMinimized = false;
         setMinimized(false);
         setVisibility(VISIBLE);
+        bringToFront();
         refreshHeaderAndControls();
         rebuildChatBubbles();
         AndroidUtilities.cancelRunOnUIThread(uiTickRunnable);
@@ -354,8 +392,9 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
             statusText = "Waiting before AI picks up · " + timerStr;
             dotColor = 0xFFFBBF24;
         } else if (state.getMode() == AiCallSessionState.Mode.AI_HANDLING) {
-            statusText = state.isAnonymousListenIn() ? ("AI Answering (Listening) · " + timerStr)
-                    : ("AI Assistant Speaking · " + timerStr);
+            String prefix = state.isVideo() ? "Video AI Avatar" : "AI Answering";
+            statusText = state.isAnonymousListenIn() ? (prefix + " (Listening) · " + timerStr)
+                    : (prefix + " · " + timerStr);
             dotColor = 0xFF34D399;
         } else if (state.getMode() == AiCallSessionState.Mode.OWNER_HANDLING) {
             statusText = "You are speaking · " + timerStr;

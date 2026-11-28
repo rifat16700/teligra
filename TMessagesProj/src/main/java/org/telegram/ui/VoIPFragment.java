@@ -433,7 +433,7 @@ public class VoIPFragment implements
         View view = fragment.createView(activity);
         windowView.addView(view);
         // CUSTOM_HOOK_START
-        org.telegram.custom.aicall.AiCallHooks.onVoipFragmentAttached(activity, windowView);
+        org.telegram.custom.aicall.AiCallHooks.onVoipFragmentAttached(activity, windowView, fragment.callingUserTextureView);
         // CUSTOM_HOOK_END
 
         if (transitionFromPip) {

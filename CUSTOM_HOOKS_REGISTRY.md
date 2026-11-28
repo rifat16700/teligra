@@ -2,8 +2,8 @@
 
 **Purpose**: Track every hook location for disaster recovery after upstream rebase.
 
-**Last Updated**: 2026-11-27
-**Total Hooks**: 18
+**Last Updated**: 2026-11-28
+**Total Hooks**: 22
 
 ---
 
@@ -26,9 +26,13 @@
 | 13 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java | VoIPService | refreshCustomNotification | `public void refreshCustomNotification() { showNotification(); }` | feature/ai-auto-answer | ✅ Active |
 | 14 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPActionsReceiver.java | VoIPActionsReceiver | onReceive | `if (org.telegram.custom.aicall.AiCallHooks.onNotificationAction(context, intent)) return;` | feature/ai-auto-answer | ✅ Active |
 | 15 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java | ChatActivity | addMessagesInternal | `if (org.telegram.custom.aicall.AiCallHooks.shouldHideSavedCallRecord(dialog_id, getUserConfig().getClientUserId(), obj)) continue;` | feature/ai-auto-answer | ✅ Active |
-| 16 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/VoIPFragment.java | VoIPFragment | show | `org.telegram.custom.aicall.AiCallHooks.onVoipFragmentAttached(activity, windowView);` | feature/ai-auto-answer | ✅ Active |
+| 16 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/VoIPFragment.java | VoIPFragment | show | `org.telegram.custom.aicall.AiCallHooks.onVoipFragmentAttached(activity, windowView, fragment.callingUserTextureView);` | feature/ai-auto-answer | ✅ Active |
 | 17 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java | ChatActivity | createView | `org.telegram.custom.aicall.AiCallHooks.onChatMenuCreated(dialog_id, getUserConfig().getClientUserId(), currentUser, menu, headerItem);` | feature/ai-auto-answer | ✅ Active |
 | 18 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ChatActivity.java | ChatActivity | onItemClick | `if (org.telegram.custom.aicall.AiCallHooks.onChatMenuItemClick(ChatActivity.this, currentUser, id)) return;` | feature/ai-auto-answer | ✅ Active |
+| 19 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/voip/VideoCapturerDevice.java | VideoCapturerDevice | init | `videoCapturer = org.telegram.custom.aicall.AiCallHooks.createAiVideoCapturerIfActive();` | feature/ai-auto-answer | ✅ Active |
+| 20 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | createActionBarMenu | `org.telegram.custom.aicall.AiCallHooks.onProfileMenuCreated(user, otherItem);` | feature/ai-auto-answer | ✅ Active |
+| 21 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | onItemClick | `if (org.telegram.custom.aicall.AiCallHooks.onProfileMenuItemClick(ProfileActivity.this, getMessagesController().getUser(userId), id)) return;` | feature/ai-auto-answer | ✅ Active |
+| 22 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | phoneRow onClick | `org.telegram.custom.aicall.AiCallHooks.onProfilePhoneOptions(ProfileActivity.this, user, o);` | feature/ai-auto-answer | ✅ Active |
 
 ---
 

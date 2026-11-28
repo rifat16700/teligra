@@ -1,6 +1,8 @@
 package org.telegram.custom.aicall;
 
+import android.graphics.Bitmap;
 import android.util.Base64;
+import android.view.View;
 
 import com.neovisionaries.ws.client.WebSocket;
 import com.neovisionaries.ws.client.WebSocketAdapter;
@@ -12,6 +14,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.telegram.custom.utils.CustomLogger;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.ui.Components.voip.VoIPTextureView;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URLEncoder;
@@ -79,6 +82,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     private WebSocket listenerWs;
     private Thread speakerThread;
     private Thread listenerThread;
+    private Thread videoSamplerThread;
 
     public DualModelOrchestrator(CallContextMemory memory) {
         this.memory = memory;
@@ -182,6 +186,10 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             speakerThread.interrupt();
             speakerThread = null;
         }
+        if (videoSamplerThread != null) {
+            videoSamplerThread.interrupt();
+            videoSamplerThread = null;
+        }
         if (aiOutputBuffer != null) {
             aiOutputBuffer.clear();
         }
@@ -231,6 +239,10 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (speakerThread != null) {
             speakerThread.interrupt();
             speakerThread = null;
+        }
+        if (videoSamplerThread != null) {
+            videoSamplerThread.interrupt();
+            videoSamplerThread = null;
         }
 
         final AiCallConfig config = AiCallConfig.getInstance();
@@ -296,6 +308,74 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             }
         }, "DualSpeakerLiveThread");
         speakerThread.start();
+        startVideoSamplerLoop();
+    }
+
+    private void startVideoSamplerLoop() {
+        if (videoSamplerThread != null) {
+            videoSamplerThread.interrupt();
+        }
+        videoSamplerThread = new Thread(() -> {
+            while (active && speakerWs != null) {
+                try {
+                    Thread.sleep(2500L);
+                } catch (InterruptedException e) {
+                    if (!active) break;
+                    continue;
+                }
+                if (!active || !speakerSetupComplete || sessionState == null
+                        || !sessionState.isAiActive() || !sessionState.isVideo()) {
+                    continue;
+                }
+                final WebSocket targetWs = this.speakerWs;
+                if (targetWs == null || !targetWs.isOpen()) {
+                    continue;
+                }
+                final View remoteView = AiAudioBridge.getInstance().getRemoteVideoView();
+                if (remoteView == null) {
+                    continue;
+                }
+                AndroidUtilities.runOnUIThread(() -> {
+                    try {
+                        Bitmap bmp = null;
+                        if (remoteView instanceof VoIPTextureView) {
+                            VoIPTextureView tv = (VoIPTextureView) remoteView;
+                            if (tv.renderer != null && tv.renderer.isAvailable()) {
+                                bmp = tv.renderer.getBitmap(320, 240);
+                            }
+                        }
+                        if (bmp == null) {
+                            return;
+                        }
+                        ByteArrayOutputStream jpegOut = new ByteArrayOutputStream(16384);
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 55, jpegOut);
+                        bmp.recycle();
+                        final byte[] jpegBytes = jpegOut.toByteArray();
+                        if (jpegBytes.length > 0) {
+                            new Thread(() -> sendVideoFrame(targetWs, jpegBytes), "VideoFrameSendThread").start();
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                });
+            }
+        }, "DualVideoSamplerThread");
+        videoSamplerThread.start();
+    }
+
+    private static void sendVideoFrame(WebSocket ws, byte[] jpegBytes) {
+        if (ws == null || !ws.isOpen() || jpegBytes == null || jpegBytes.length == 0) {
+            return;
+        }
+        try {
+            JSONObject videoObj = new JSONObject();
+            videoObj.put("mimeType", "image/jpeg");
+            videoObj.put("data", Base64.encodeToString(jpegBytes, Base64.NO_WRAP));
+            JSONObject payload = new JSONObject();
+            payload.put("realtimeInput", new JSONObject().put("video", videoObj));
+            ws.sendText(payload.toString());
+        } catch (Throwable t) {
+            CustomLogger.e(TAG, "Error sending video frame chunk", t);
+        }
     }
 
     private void handleSpeakerJson(String rawText) {
@@ -420,6 +500,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         }
 
         String prompt = memory.buildHandoverContextPrompt(currentOwnerData);
+        if (sessionState != null && sessionState.isVideo()) {
+            prompt = prompt + "\n[Video Call Mode]\nYou are appearing via a friendly cartoon avatar with no real camera, and you can see periodic video frames from the caller. Answer questions about what they show naturally and concisely.";
+        }
         setup.put("systemInstruction", new JSONObject().put("parts",
                 new JSONArray().put(new JSONObject().put("text", prompt))));
 

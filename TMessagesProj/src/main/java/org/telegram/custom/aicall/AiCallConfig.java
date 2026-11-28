@@ -19,6 +19,7 @@ public final class AiCallConfig {
     private static final String KEY_AUTO_RECORD_SAVED = "auto_record_to_saved";
     private static final String KEY_ANONYMOUS_LISTEN_DEFAULT = "anonymous_listen_default";
     private static final String KEY_BACKGROUND_TRANSCRIPT = "background_transcript_enabled";
+    private static final String KEY_AI_VIDEO_AVATAR = "ai_video_avatar_enabled";
 
     // BYOK Gemini Live WebSocket configuration (stored locally on user's device)
     private static final String KEY_API_KEY = "gemini_api_key";
@@ -198,6 +199,14 @@ public final class AiCallConfig {
 
     public void setBackgroundTranscriptEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_BACKGROUND_TRANSCRIPT, enabled).apply();
+    }
+
+    public boolean isAiVideoAvatarEnabled() {
+        return prefs.getBoolean(KEY_AI_VIDEO_AVATAR, true);
+    }
+
+    public void setAiVideoAvatarEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_AI_VIDEO_AVATAR, enabled).apply();
     }
 
     public String getApiKey() {
