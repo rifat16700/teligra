@@ -31,6 +31,7 @@ public final class AiCallConfig {
 
     // Pre-built use-case profiles & emotion styling
     private static final String KEY_PROFILE_ID = "ai_profile_id";
+    private static final String KEY_PROFILE_PROMPT_PREFIX = "ai_profile_prompt_";
     private static final String KEY_EMOTION_ID = "ai_emotion_id";
     private static final String KEY_CUSTOM_EMOTION = "ai_custom_emotion";
 
@@ -328,13 +329,40 @@ public final class AiCallConfig {
         return PROFILE_LABELS[0];
     }
 
-    public String getEffectiveProfileInstruction() {
-        String id = getProfileId();
+    public String getDefaultProfileInstruction(String profileId) {
         for (int i = 0; i < PROFILE_IDS.length; i++) {
-            if (PROFILE_IDS[i].equals(id))
+            if (PROFILE_IDS[i].equals(profileId))
                 return PROFILE_PROMPTS[i];
         }
-        return "";
+        return PROFILE_PROMPTS[0];
+    }
+
+    public String getProfileInstruction(String profileId) {
+        String id = (profileId == null || profileId.trim().isEmpty()) ? PROFILE_IDS[0] : profileId.trim();
+        String custom = prefs.getString(KEY_PROFILE_PROMPT_PREFIX + id, "");
+        if (!custom.trim().isEmpty()) {
+            return custom.trim();
+        }
+        return getDefaultProfileInstruction(id);
+    }
+
+    public void setProfileInstruction(String profileId, String instruction) {
+        String id = (profileId == null || profileId.trim().isEmpty()) ? PROFILE_IDS[0] : profileId.trim();
+        prefs.edit().putString(KEY_PROFILE_PROMPT_PREFIX + id, instruction == null ? "" : instruction.trim()).apply();
+    }
+
+    public void resetProfileInstruction(String profileId) {
+        String id = (profileId == null || profileId.trim().isEmpty()) ? PROFILE_IDS[0] : profileId.trim();
+        prefs.edit().remove(KEY_PROFILE_PROMPT_PREFIX + id).apply();
+    }
+
+    public boolean hasCustomProfileInstruction(String profileId) {
+        String id = (profileId == null || profileId.trim().isEmpty()) ? PROFILE_IDS[0] : profileId.trim();
+        return !prefs.getString(KEY_PROFILE_PROMPT_PREFIX + id, "").trim().isEmpty();
+    }
+
+    public String getEffectiveProfileInstruction() {
+        return getProfileInstruction(getProfileId());
     }
 
     public String getEmotionId() {

@@ -12,12 +12,15 @@ import android.widget.RemoteViews;
 import org.telegram.messenger.R;
 
 /**
- * Home-screen AppWidget allowing the owner to add or clear temporary AI busy status
- * via 1-tap Voice or Text without opening Telegram.
+ * Sleek 4x1 Home-Screen Widget:
+ * - Left pill: 1-tap toggle AI ON/OFF (or clear active Busy timer)
+ * - Middle: live temporary busy status or quick hint
+ * - Right: 1-tap Voice or Text temporary busy status input
  */
 public class AiStatusWidgetProvider extends AppWidgetProvider {
 
     public static final String ACTION_CLEAR_BUSY = "org.telegram.custom.aicall.WIDGET_CLEAR_BUSY";
+    public static final String ACTION_TOGGLE_AI = "org.telegram.custom.aicall.WIDGET_TOGGLE_AI";
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
@@ -35,8 +38,17 @@ public class AiStatusWidgetProvider extends AppWidgetProvider {
         if (context == null || intent == null) {
             return;
         }
-        if (ACTION_CLEAR_BUSY.equals(intent.getAction())) {
-            AiCallConfig.getInstance().clearBusyMode();
+        String action = intent.getAction();
+        AiCallConfig cfg = AiCallConfig.getInstance();
+        if (ACTION_CLEAR_BUSY.equals(action)) {
+            cfg.clearBusyMode();
+            refreshAll(context);
+        } else if (ACTION_TOGGLE_AI.equals(action)) {
+            if (cfg.isBusyModeActive()) {
+                cfg.clearBusyMode();
+            } else {
+                cfg.setAutoAnswerEnabled(!cfg.isAutoAnswerEnabled());
+            }
             refreshAll(context);
         }
     }
@@ -68,24 +80,33 @@ public class AiStatusWidgetProvider extends AppWidgetProvider {
         String live = config.getActiveLiveOwnerStatus();
 
         if (busy) {
-            views.setTextViewText(R.id.ai_widget_badge, "Busy · " + config.getBusyRemainingMinutes() + "m left");
+            views.setTextViewText(R.id.ai_widget_badge, "● Busy " + config.getBusyRemainingMinutes() + "m");
+            views.setTextColor(R.id.ai_widget_badge, 0xFFFBBF24);
             views.setTextViewText(R.id.ai_widget_status_text,
-                    live.isEmpty() ? "AI Auto-Answer Busy Mode active" : live);
+                    live.isEmpty() ? "Tap pill to stop busy mode" : live);
         } else if (!live.isEmpty()) {
-            views.setTextViewText(R.id.ai_widget_badge, "Live Note");
+            views.setTextViewText(R.id.ai_widget_badge, "● Live");
+            views.setTextColor(R.id.ai_widget_badge, 0xFF38BDF8);
             views.setTextViewText(R.id.ai_widget_status_text, live);
         } else if (config.isAutoAnswerEnabled()) {
-            views.setTextViewText(R.id.ai_widget_badge, "AI ON");
-            views.setTextViewText(R.id.ai_widget_status_text, "Tap Voice or Text to add temporary status");
+            views.setTextViewText(R.id.ai_widget_badge, "● AI ON");
+            views.setTextColor(R.id.ai_widget_badge, 0xFF34D399);
+            views.setTextViewText(R.id.ai_widget_status_text, "Auto-answer ON · Tap 🎤 / ⌨");
         } else {
-            views.setTextViewText(R.id.ai_widget_badge, "Standby");
-            views.setTextViewText(R.id.ai_widget_status_text, "Tap Voice or Text: e.g. \"5 minit besto thakbo\"");
+            views.setTextViewText(R.id.ai_widget_badge, "○ AI OFF");
+            views.setTextColor(R.id.ai_widget_badge, 0xFF94A3B8);
+            views.setTextViewText(R.id.ai_widget_status_text, "Tap 🎤 or ⌨ (e.g. 5 minit besto)");
         }
 
         int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
+
+        Intent toggleIntent = new Intent(context, AiStatusWidgetProvider.class);
+        toggleIntent.setAction(ACTION_TOGGLE_AI);
+        PendingIntent togglePi = PendingIntent.getBroadcast(context, 9200, toggleIntent, piFlags);
+        views.setOnClickPendingIntent(R.id.ai_widget_toggle_pill, togglePi);
 
         Intent voiceIntent = new Intent(context, AiQuickStatusActivity.class);
         voiceIntent.putExtra(AiQuickStatusActivity.EXTRA_START_VOICE, true);
@@ -98,11 +119,6 @@ public class AiStatusWidgetProvider extends AppWidgetProvider {
         textIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent textPi = PendingIntent.getActivity(context, 9202, textIntent, piFlags);
         views.setOnClickPendingIntent(R.id.ai_widget_btn_text, textPi);
-
-        Intent clearIntent = new Intent(context, AiStatusWidgetProvider.class);
-        clearIntent.setAction(ACTION_CLEAR_BUSY);
-        PendingIntent clearPi = PendingIntent.getBroadcast(context, 9203, clearIntent, piFlags);
-        views.setOnClickPendingIntent(R.id.ai_widget_btn_clear, clearPi);
 
         mgr.updateAppWidget(appWidgetId, views);
     }

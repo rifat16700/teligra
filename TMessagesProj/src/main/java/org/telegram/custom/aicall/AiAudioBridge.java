@@ -216,7 +216,7 @@ public final class AiAudioBridge {
             if (state.isAnonymousListenIn()) {
                 monitorPlayer.start(sampleRate > 0 ? sampleRate : 48000);
                 byte[] monoCaller = PcmResampler.toMono(playoutScratch, len, channels);
-                monitorPlayer.enqueueMixedFrame(monoCaller, lastAiFrame, lastAiFrameLen, monoCaller.length);
+                monitorPlayer.onCallerPcm(monoCaller, monoCaller.length, sampleRate);
             } else {
                 monitorPlayer.stop();
             }
@@ -260,6 +260,10 @@ public final class AiAudioBridge {
             byteBuffer.position(0);
             byteBuffer.put(recordScratch, 0, len);
             byteBuffer.position(0);
+
+            if (state.isAnonymousListenIn()) {
+                monitorPlayer.onAiPcm(monoAi, monoLen, sampleRate);
+            }
 
             if (state.isRecordingActive()) {
                 recorder.onLocalPcm(monoAi, monoLen, sampleRate);

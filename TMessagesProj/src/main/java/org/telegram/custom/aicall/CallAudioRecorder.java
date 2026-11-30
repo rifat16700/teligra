@@ -28,7 +28,7 @@ public final class CallAudioRecorder {
     private long startedAtMs = 0L;
 
     private final LinkedBlockingQueue<byte[]> remoteQueue = new LinkedBlockingQueue<>(MAX_QUEUE_FRAMES);
-    private volatile byte[] latestLocalFrame;
+    private final LinkedBlockingQueue<byte[]> localQueue = new LinkedBlockingQueue<>(MAX_QUEUE_FRAMES);
     private Thread writerThread;
 
     public synchronized void start(long callId, int initialSampleRate) {
@@ -38,8 +38,8 @@ public final class CallAudioRecorder {
         this.sampleRate = initialSampleRate > 0 ? initialSampleRate : DEFAULT_SAMPLE_RATE;
         this.dataBytesWritten = 0L;
         this.startedAtMs = System.currentTimeMillis();
-        this.latestLocalFrame = null;
         this.remoteQueue.clear();
+        this.localQueue.clear();
 
         File dir = new File(ApplicationLoader.getFilesDirFixed(), "ai_call_recordings");
         if (!dir.exists() && !dir.mkdirs()) {
@@ -69,9 +69,19 @@ public final class CallAudioRecorder {
 
     public void onLocalPcm(byte[] pcm, int length, int rate) {
         if (!active || pcm == null || length <= 0) return;
-        byte[] copy = new byte[length];
-        System.arraycopy(pcm, 0, copy, 0, length);
-        latestLocalFrame = copy;
+        int safeLen = Math.min(length, pcm.length) & ~1;
+        if (safeLen <= 0) return;
+        byte[] frame;
+        if (rate > 0 && rate != this.sampleRate && this.sampleRate > 0) {
+            frame = PcmResampler.resampleMono(pcm, safeLen, rate, this.sampleRate);
+        } else {
+            frame = new byte[safeLen];
+            System.arraycopy(pcm, 0, frame, 0, safeLen);
+        }
+        if (frame.length > 0 && !localQueue.offer(frame)) {
+            localQueue.poll();
+            localQueue.offer(frame);
+        }
     }
 
     public synchronized File stopAndFinalize() {
@@ -87,7 +97,7 @@ public final class CallAudioRecorder {
             writerThread = null;
         }
         remoteQueue.clear();
-        latestLocalFrame = null;
+        localQueue.clear();
 
         if (outputFile == null || !outputFile.exists() || dataBytesWritten <= 0L) {
             if (outputFile != null && outputFile.exists()) {
@@ -125,9 +135,12 @@ public final class CallAudioRecorder {
                 }
                 if (remoteFrame == null) continue;
 
-                byte[] localFrame = latestLocalFrame;
-                if (localFrame != null && localFrame.length >= remoteFrame.length) {
-                    mixInPlace(remoteFrame, localFrame, remoteFrame.length);
+                byte[] localFrame = localQueue.poll();
+                if (localFrame != null && localFrame.length > 0) {
+                    int mixLen = Math.min(remoteFrame.length, localFrame.length) & ~1;
+                    if (mixLen > 0) {
+                        mixInPlace(remoteFrame, localFrame, mixLen);
+                    }
                 }
                 out.write(remoteFrame);
                 dataBytesWritten += remoteFrame.length;

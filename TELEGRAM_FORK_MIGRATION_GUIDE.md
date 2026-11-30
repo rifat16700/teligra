@@ -254,6 +254,7 @@ When you fork a newer version of Telegram, apply **ONLY** these exact `// CUSTOM
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="org.telegram.custom.aicall.WIDGET_CLEAR_BUSY" />
+                <action android:name="org.telegram.custom.aicall.WIDGET_TOGGLE_AI" />
             </intent-filter>
         </receiver>
         <activity

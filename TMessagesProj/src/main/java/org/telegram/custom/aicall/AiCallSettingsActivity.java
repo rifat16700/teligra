@@ -63,6 +63,7 @@ public class AiCallSettingsActivity extends BaseFragment {
     private TextView callFilterValueView;
     private TextView delayValueView;
     private LinearLayout profileChipsRow;
+    private TextView modeInstructionValueView;
     private TextView voiceValueView;
     private TextView emotionValueView;
     private TextView ownerDataValueView;
@@ -205,7 +206,13 @@ public class AiCallSettingsActivity extends BaseFragment {
         generalCard.addView(chipsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         rebuildProfileChips(context, config);
 
-        addInfo(root, context, "Switch persona instantly with one tap, or fine-tune voice, emotion, and instructions below.");
+        addInsetDivider(generalCard, context);
+
+        modeInstructionValueView = addSquircleRow(generalCard, context, R.drawable.msg_edit, 0xFF6366F1, 0xFF4338CA,
+                "Mode / Custom Instruction", formatModeInstructionBadge(config), false,
+                () -> showProfileInstructionDialog(context, config));
+
+        addInfo(root, context, "Each mode has its own customizable instruction. Pick Custom Profile or tap Mode Instruction to make the AI reply any way you want.");
 
         // --- Card 2: Voice, Emotion, Video Avatar & Owner Knowledge ---
         LinearLayout personaCard = createCard(context);
@@ -330,6 +337,9 @@ public class AiCallSettingsActivity extends BaseFragment {
         }
         if (ownerDataValueView != null) {
             ownerDataValueView.setText(formatOwnerDataBadge(config.getOwnerData()));
+        }
+        if (modeInstructionValueView != null) {
+            modeInstructionValueView.setText(formatModeInstructionBadge(config));
         }
         if (getContext() != null) {
             rebuildBusyChips(getContext(), config);
@@ -579,9 +589,16 @@ public class AiCallSettingsActivity extends BaseFragment {
                 config.applyUseCaseProfile(pId);
                 voiceValueView.setText(config.getVoiceDisplayLabel(config.getVoiceName()));
                 emotionValueView.setText(config.getEmotionLabel());
+                if (modeInstructionValueView != null) {
+                    modeInstructionValueView.setText(formatModeInstructionBadge(config));
+                }
                 rebuildProfileChips(context, config);
                 refreshHeroCard(config);
-                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Profile: " + config.getProfileLabel()).show();
+                if ("custom".equals(pId) && !config.hasCustomProfileInstruction("custom")) {
+                    showProfileInstructionDialog(context, config);
+                } else {
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Profile: " + config.getProfileLabel()).show();
+                }
             });
             profileChipsRow.addView(chip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 8, 0));
         }
@@ -651,18 +668,145 @@ public class AiCallSettingsActivity extends BaseFragment {
 
     // ---- Native Dialog Pickers ----
 
-    private void showVoiceDialog(Context context, final AiCallConfig config) {
+    private static String formatModeInstructionBadge(AiCallConfig config) {
+        String id = config.getProfileId();
+        if ("custom".equals(id)) {
+            return config.hasCustomProfileInstruction("custom") ? "Custom Saved" : "Tap to Write";
+        }
+        return config.hasCustomProfileInstruction(id) ? "Edited" : "Default";
+    }
+
+    private void showProfileInstructionDialog(final Context context, final AiCallConfig config) {
+        final String activeId = config.getProfileId();
+        final String currentPrompt = config.getProfileInstruction(activeId);
+        final EditTextBoldCursor input = createDialogInput(context,
+                "Write exact instructions for this mode (tone, rules, language, what to say or avoid)...",
+                currentPrompt, true);
+
         AlertDialog.Builder builder = new AlertDialog.Builder(context);
-        builder.setTitle("Select AI Voice (30 Studio Voices)");
-        builder.setItems(AiCallConfig.VOICE_LABELS, (dialog, which) -> {
-            if (which >= 0 && which < AiCallConfig.VOICE_NAMES.length) {
-                String voice = AiCallConfig.VOICE_NAMES[which];
-                config.setVoiceName(voice);
-                voiceValueView.setText(AiCallConfig.VOICE_LABELS[which]);
-                refreshHeroCard(config);
+        builder.setTitle(config.getProfileLabel() + " · Instruction");
+        builder.setView(wrapDialogInput(context, input));
+        builder.setPositiveButton("Save", (d, w) -> {
+            String val = input.getText() != null ? input.getText().toString().trim() : "";
+            config.setProfileInstruction(activeId, val);
+            if (modeInstructionValueView != null) {
+                modeInstructionValueView.setText(formatModeInstructionBadge(config));
             }
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Mode instruction saved").show();
         });
+        if (!"custom".equals(activeId)) {
+            builder.setNeutralButton("Reset Default", (d, w) -> {
+                config.resetProfileInstruction(activeId);
+                if (modeInstructionValueView != null) {
+                    modeInstructionValueView.setText(formatModeInstructionBadge(config));
+                }
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Restored default mode instruction").show();
+            });
+        }
+        builder.setNegativeButton("Cancel", null);
         showDialog(builder.create());
+    }
+
+    private void showVoiceDialog(final Context context, final AiCallConfig config) {
+        ScrollView scroll = new ScrollView(context);
+        LinearLayout list = new LinearLayout(context);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        scroll.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final String selectedVoice = config.getVoiceName();
+        final TextView[] activePlayBtn = new TextView[]{null};
+        final AlertDialog[] dialogHolder = new AlertDialog[]{null};
+
+        for (int i = 0; i < AiCallConfig.VOICE_NAMES.length; i++) {
+            final int idx = i;
+            final String vName = AiCallConfig.VOICE_NAMES[i];
+            final String vLabel = AiCallConfig.VOICE_LABELS[i];
+            boolean isCurrent = vName.equals(selectedVoice);
+
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackground(Theme.getSelectorDrawable(false));
+            row.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(9), AndroidUtilities.dp(12), AndroidUtilities.dp(9));
+
+            TextView radio = new TextView(context);
+            radio.setText(isCurrent ? "●" : "○");
+            radio.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+            radio.setTextColor(isCurrent ? 0xFF2AABEE : Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+            row.addView(radio, LayoutHelper.createLinear(24, LayoutHelper.WRAP_CONTENT, 0, 0, 8, 0));
+
+            TextView title = new TextView(context);
+            title.setText(vLabel);
+            title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+            title.setTypeface(isCurrent ? AndroidUtilities.bold() : null);
+            title.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(title, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
+
+            final TextView playBtn = new TextView(context);
+            playBtn.setText("▶");
+            playBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+            playBtn.setTextColor(Color.WHITE);
+            playBtn.setGravity(Gravity.CENTER);
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setShape(GradientDrawable.OVAL);
+            pBg.setColor(0xFF2AABEE);
+            playBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), pBg, pBg));
+
+            playBtn.setOnClickListener(v -> {
+                if (activePlayBtn[0] == playBtn && "■".equals(playBtn.getText().toString())) {
+                    VoicePreviewPlayer.stopCurrent();
+                    playBtn.setText("▶");
+                    activePlayBtn[0] = null;
+                    return;
+                }
+                if (activePlayBtn[0] != null) {
+                    activePlayBtn[0].setText("▶");
+                }
+                activePlayBtn[0] = playBtn;
+                VoicePreviewPlayer.previewVoice(context, vName, (loading, playing, error) -> {
+                    if (activePlayBtn[0] != playBtn) {
+                        playBtn.setText("▶");
+                        return;
+                    }
+                    if (loading) {
+                        playBtn.setText("…");
+                    } else if (playing) {
+                        playBtn.setText("■");
+                    } else {
+                        playBtn.setText("▶");
+                        activePlayBtn[0] = null;
+                        if (error != null && !error.isEmpty()) {
+                            BulletinFactory.of(this).createErrorBulletin(error).show();
+                        }
+                    }
+                });
+            });
+            row.addView(playBtn, LayoutHelper.createLinear(34, 34));
+
+            row.setOnClickListener(v -> {
+                VoicePreviewPlayer.stopCurrent();
+                config.setVoiceName(vName);
+                voiceValueView.setText(vLabel);
+                refreshHeroCard(config);
+                if (dialogHolder[0] != null) {
+                    dialogHolder[0].dismiss();
+                }
+            });
+
+            list.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        }
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Select AI Voice (Tap ▶ to Preview)");
+        builder.setView(scroll);
+        builder.setNegativeButton("Close", null);
+        AlertDialog dialog = builder.create();
+        dialog.setOnDismissListener(d -> VoicePreviewPlayer.stopCurrent());
+        dialogHolder[0] = dialog;
+        showDialog(dialog);
     }
 
     private void showEmotionDialog(Context context, final AiCallConfig config) {

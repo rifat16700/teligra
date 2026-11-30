@@ -23,6 +23,7 @@ public final class AiMonitorPlayer {
     private volatile boolean running = false;
     private volatile int activeRate = 0;
     private final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>(MAX_QUEUE_FRAMES);
+    private final LinkedBlockingQueue<byte[]> aiQueue = new LinkedBlockingQueue<>(MAX_QUEUE_FRAMES);
     private Thread playerThread;
 
     public synchronized void start(int sampleRate) {
@@ -34,42 +35,76 @@ public final class AiMonitorPlayer {
         this.activeRate = rate;
         this.running = true;
         this.queue.clear();
+        this.aiQueue.clear();
 
         playerThread = new Thread(() -> runLoop(rate), "AiMonitorPlayerThread");
         playerThread.start();
         CustomLogger.i(TAG, "Started standalone anonymous monitor player at " + rate + " Hz");
     }
 
-    public void enqueueMixedFrame(byte[] callerPcm, byte[] aiPcm, int aiLen, int length) {
-        if (!running || callerPcm == null || length <= 0) return;
-        int safeLen = Math.min(length, callerPcm.length) & ~1;
+    public void onAiPcm(byte[] monoAi, int length, int sampleRate) {
+        if (!running || monoAi == null || length <= 0) return;
+        int safeLen = Math.min(length, monoAi.length) & ~1;
         if (safeLen <= 0) return;
+        int targetRate = activeRate > 0 ? activeRate : 48000;
+        byte[] frame;
+        if (sampleRate > 0 && sampleRate != targetRate) {
+            frame = PcmResampler.resampleMono(monoAi, safeLen, sampleRate, targetRate);
+        } else {
+            frame = new byte[safeLen];
+            System.arraycopy(monoAi, 0, frame, 0, safeLen);
+        }
+        if (frame.length > 0 && !aiQueue.offer(frame)) {
+            aiQueue.poll();
+            aiQueue.offer(frame);
+        }
+    }
 
-        byte[] frame = new byte[safeLen];
-        System.arraycopy(callerPcm, 0, frame, 0, safeLen);
-        if (aiPcm != null && aiLen >= safeLen) {
-            int samples = safeLen / 2;
+    public void onCallerPcm(byte[] monoCaller, int length, int sampleRate) {
+        if (!running || monoCaller == null || length <= 0) return;
+        int safeLen = Math.min(length, monoCaller.length) & ~1;
+        if (safeLen <= 0) return;
+        int targetRate = activeRate > 0 ? activeRate : 48000;
+        byte[] frame;
+        if (sampleRate > 0 && sampleRate != targetRate) {
+            frame = PcmResampler.resampleMono(monoCaller, safeLen, sampleRate, targetRate);
+        } else {
+            frame = new byte[safeLen];
+            System.arraycopy(monoCaller, 0, frame, 0, safeLen);
+        }
+        byte[] aiFrame = aiQueue.poll();
+        if (aiFrame != null && aiFrame.length > 0) {
+            int mixLen = Math.min(frame.length, aiFrame.length) & ~1;
+            int samples = mixLen / 2;
             for (int i = 0; i < samples; i++) {
                 int idx = i * 2;
                 short c = (short) ((frame[idx] & 0xFF) | (frame[idx + 1] << 8));
-                short a = (short) ((aiPcm[idx] & 0xFF) | (aiPcm[idx + 1] << 8));
-                int mixed = c + (a / 2);
+                short a = (short) ((aiFrame[idx] & 0xFF) | (aiFrame[idx + 1] << 8));
+                int mixed = c + a;
                 if (mixed > 32767) mixed = 32767;
                 else if (mixed < -32768) mixed = -32768;
                 frame[idx] = (byte) (mixed & 0xFF);
                 frame[idx + 1] = (byte) ((mixed >> 8) & 0xFF);
             }
         }
-        if (!queue.offer(frame)) {
+        if (frame.length > 0 && !queue.offer(frame)) {
             queue.poll();
             queue.offer(frame);
         }
+    }
+
+    public void enqueueMixedFrame(byte[] callerPcm, byte[] aiPcm, int aiLen, int length) {
+        if (aiPcm != null && aiLen > 0) {
+            onAiPcm(aiPcm, aiLen, activeRate > 0 ? activeRate : 48000);
+        }
+        onCallerPcm(callerPcm, length, activeRate > 0 ? activeRate : 48000);
     }
 
     public synchronized void stop() {
         running = false;
         activeRate = 0;
         queue.clear();
+        aiQueue.clear();
         if (playerThread != null) {
             playerThread.interrupt();
             try {

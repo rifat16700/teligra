@@ -42,7 +42,8 @@ import java.util.regex.Pattern;
  */
 public final class DualModelOrchestrator implements AiSessionProvider {
     private static final String TAG = "DualModelOrchestrator";
-    public static final String TRANSCRIBE_MODEL_ID = "gemini-3.5-transcribe-live";
+    public static final String OWNER_LISTENER_MODEL_ID = "gemini-2.5-flash-native-audio-preview-12-2025";
+    public static final String TRANSCRIBE_MODEL_ID = OWNER_LISTENER_MODEL_ID;
 
     private static final int GEMINI_INPUT_RATE = 16000;
     private static final int GEMINI_DEFAULT_OUTPUT_RATE = 24000;
@@ -115,15 +116,11 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         }
 
         active = true;
-        boolean wantTranscript = state == null || state.isTranscriptBuffering();
-        if (wantTranscript && (transcribeWs == null || !transcribeWs.isOpen())) {
-            startTranscribeLoop(apiKey);
-        }
-
         boolean wantAi = state != null
                 && (state.isAiActive() || state.getMode() == AiCallSessionState.Mode.RINGING_TIMER);
 
         if (wantAi) {
+            stopTranscribeOnly();
             if (speakerWs == null || !speakerWs.isOpen()) {
                 startOrRestartSpeaker(apiKey);
             } else {
@@ -163,10 +160,6 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (sessionState.isAiActive()) {
             if (speakerSetupComplete && speakerWs != null && speakerWs.isOpen()) {
                 enqueueChunk(speakerInputQueue, pcm16, length, sampleRate, channels);
-            }
-            if (sessionState.isTranscriptBuffering() && transcribeSetupComplete
-                    && transcribeWs != null && transcribeWs.isOpen()) {
-                enqueueChunk(transcribeInputQueue, pcm16, length, sampleRate, channels);
             }
         } else if (sessionState.getMode() == AiCallSessionState.Mode.OWNER_HANDLING
                 && sessionState.isTranscriptBuffering()) {
@@ -240,7 +233,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         if (aiOutputBuffer != null) {
             aiOutputBuffer.clear();
         }
-        if (active && sessionState != null && sessionState.isTranscriptBuffering()) {
+        if (active && sessionState != null && !sessionState.isAiActive()
+                && sessionState.getMode() == AiCallSessionState.Mode.OWNER_HANDLING
+                && sessionState.isTranscriptBuffering()) {
             String apiKey = AiCallConfig.getInstance().getApiKey();
             if (!apiKey.isEmpty() && (transcribeWs == null || !transcribeWs.isOpen())) {
                 startTranscribeLoop(apiKey);
@@ -464,22 +459,13 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                 onBargeIn();
             }
 
-            JSONObject interim = sc.optJSONObject("interimInputTranscription");
-            if (interim != null && !interim.optString("text", "").trim().isEmpty()) {
-                onBargeIn();
-            }
-
             JSONObject inTrans = sc.optJSONObject("inputTranscription");
             if (inTrans != null) {
                 String txt = inTrans.optString("text", "");
-                if (!txt.trim().isEmpty()) {
-                    onBargeIn();
-                    // Fallback only if parallel gemini-3.5-transcribe-live is not active
-                    if (!transcribeSetupComplete) {
-                        memory.addOrAppendEntry("CALLER", txt, true);
-                        if (sessionState != null) {
-                            sessionState.appendTranscript("Caller", txt);
-                        }
+                if (!txt.isEmpty()) {
+                    memory.addOrAppendEntry("CALLER", txt, true);
+                    if (sessionState != null && !txt.trim().isEmpty()) {
+                        sessionState.appendTranscript("Caller", txt);
                     }
                 }
             }
@@ -625,10 +611,10 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                     public void onConnected(WebSocket websocket, Map<String, List<String>> headers) {
                         try {
                             JSONObject genConfig = new JSONObject();
-                            genConfig.put("responseModalities", new JSONArray().put("TEXT"));
+                            genConfig.put("responseModalities", new JSONArray().put("AUDIO"));
 
                             JSONObject setup = new JSONObject();
-                            setup.put("model", "models/" + TRANSCRIBE_MODEL_ID);
+                            setup.put("model", "models/" + OWNER_LISTENER_MODEL_ID);
                             setup.put("generationConfig", genConfig);
                             setup.put("inputAudioTranscription", new JSONObject());
                             setup.put("realtimeInputConfig", buildFastVadConfig());
@@ -668,7 +654,8 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                 ws.connect();
 
                 streamQueueAs16kPcm(ws, transcribeInputQueue, () -> active && transcribeWs == ws,
-                        () -> transcribeSetupComplete && sessionState != null && sessionState.isTranscriptBuffering());
+                        () -> transcribeSetupComplete && sessionState != null
+                                && !sessionState.isAiActive() && sessionState.isTranscriptBuffering());
             } catch (Throwable t) {
                 CustomLogger.e(TAG, "Transcribe loop stopped", t);
             } finally {
@@ -712,25 +699,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             }
 
             if (!sawInputTransForCurrentTurn) {
-                JSONObject modelTurn = sc.optJSONObject("modelTurn");
-                if (modelTurn != null) {
-                    JSONArray parts = modelTurn.optJSONArray("parts");
-                    if (parts != null) {
-                        for (int i = 0; i < parts.length(); i++) {
-                            JSONObject part = parts.optJSONObject(i);
-                            if (part == null || part.optBoolean("thought", false)) {
-                                continue;
-                            }
-                            String txt = part.optString("text", "");
-                            if (!txt.isEmpty()) {
-                                memory.addOrAppendEntry(role, txt, true);
-                                if (sessionState != null && !txt.trim().isEmpty()) {
-                                    sessionState.appendTranscript(label, txt);
-                                }
-                            }
-                        }
-                    }
-                }
+                // Silent listener only logs inputTranscription; ignore model audio/text output
             }
 
             if (sc.optBoolean("turnComplete", false)) {
@@ -787,9 +756,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     static JSONObject buildFastVadConfig() throws Exception {
         JSONObject vad = new JSONObject();
         vad.put("disabled", false);
-        vad.put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW");
+        vad.put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH");
         vad.put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH");
-        vad.put("silenceDurationMs", 350);
+        vad.put("silenceDurationMs", 480);
         return new JSONObject().put("automaticActivityDetection", vad);
     }
 
