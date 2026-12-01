@@ -71,19 +71,20 @@ public final class AiCallHooks {
 
         org.telegram.custom.push.KeepAliveConfig pushCfg = org.telegram.custom.push.KeepAliveConfig.getInstance();
         String keepAliveSub;
-        if (!pushCfg.isKeepAliveEnabled()) {
-            keepAliveSub = "Off";
-        } else if (org.telegram.custom.push.DevicePowerHelper.isBatteryOptimizationIgnored(org.telegram.messenger.ApplicationLoader.applicationContext)) {
-            keepAliveSub = "24/7 Active";
+        if (pushCfg.isKeepAliveEnabled()) {
+            keepAliveSub = "24/7 Boost";
+        } else if (UserConfig.getInstance(UserConfig.selectedAccount).registeredForPush
+                && !android.text.TextUtils.isEmpty(org.telegram.messenger.SharedConfig.pushString)) {
+            keepAliveSub = "FCM Active";
         } else {
-            keepAliveSub = "Setup Needed";
+            keepAliveSub = "FCM Ready";
         }
         items.add(SettingsActivity.SettingCell.Factory.of(
                 SETTINGS_ITEM_KEEP_ALIVE_ID,
                 0xFF14B8A6,
                 0xFF0F766E,
                 R.drawable.msg_notifications,
-                "Background Keep-Alive & Push",
+                "Push & Background Delivery",
                 keepAliveSub
         ));
     }
@@ -198,6 +199,7 @@ public final class AiCallHooks {
         if (AiCallActionBus.ACTION_TAKE_OVER.equals(action)
                 || AiCallActionBus.ACTION_HANDOVER_TO_AI.equals(action)
                 || AiCallActionBus.ACTION_TOGGLE_LISTEN_IN.equals(action)
+                || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)) {
                 || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)
                 || AiCallActionBus.ACTION_ANSWER_WITH_AI.equals(action)
                 || AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER.equals(action)) {

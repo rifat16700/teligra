@@ -493,12 +493,14 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback"
         />
+        <!-- CUSTOM_HOOK_START -->
         <service
             android:name=".NotificationsService"
             android:enabled="true"
             android:exported="true"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="remoteMessaging|dataSync"
         />
+        <!-- CUSTOM_HOOK_END -->
         <service
             android:name=".NotificationRepeat"
             android:exported="false"

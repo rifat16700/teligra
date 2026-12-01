@@ -42,7 +42,7 @@ public final class KeepAliveConfig {
     }
 
     public boolean isKeepAliveEnabled() {
-        return prefs == null || prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, true);
+        return prefs != null && prefs.getBoolean(KEY_KEEP_ALIVE_ENABLED, false);
     }
 
     public void setKeepAliveEnabled(boolean enabled) {

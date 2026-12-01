@@ -20,6 +20,8 @@ import android.widget.TextView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
+import org.telegram.messenger.UserConfig;
 import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
@@ -34,8 +36,8 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Telegram-native settings screen for 24/7 Background Keep-Alive, Redmi/MIUI battery & autostart setup,
- * and Custom Firebase FCM diagnostics.
+ * Telegram-native settings screen for FCM-first push delivery, Telegram FCM registration status,
+ * instant NetworkCallback reconnects, and optional 24/7 Boost Mode + Redmi/MIUI setup checklist.
  */
 public class KeepAliveSettingsActivity extends BaseFragment {
 
@@ -43,6 +45,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
     private TextView heroMetaView;
     private TextCheckCell keepAliveSwitch;
     private TextView batteryStatusValue;
+    private TextView telegramRegValue;
     private TextView fcmStatusValue;
     private TextView lastFcmValue;
     private TextView telemetryValue;
@@ -51,7 +54,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
-        actionBar.setTitle("Background Keep-Alive & Push");
+        actionBar.setTitle("Push & Background Delivery");
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
@@ -81,7 +84,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         // --- Master Control Card ---
         LinearLayout controlCard = createCard(context);
         keepAliveSwitch = new TextCheckCell(context);
-        keepAliveSwitch.setTextAndCheck("24/7 Background Keep-Alive", config.isKeepAliveEnabled(), false);
+        keepAliveSwitch.setTextAndCheck("24/7 Boost Mode (No-Sleep Socket)", config.isKeepAliveEnabled(), false);
         keepAliveSwitch.setOnClickListener(v -> {
             boolean next = !config.isKeepAliveEnabled();
             config.setKeepAliveEnabled(next);
@@ -89,21 +92,25 @@ public class KeepAliveSettingsActivity extends BaseFragment {
             if (next) {
                 KeepAliveController.ensureRunning(context);
                 KeepAliveController.nudgeConnections();
-                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "24/7 Keep-Alive started").show();
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "24/7 Boost Mode started").show();
             } else {
                 KeepAliveController.stopKeepAlive(context);
-                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "24/7 Keep-Alive paused").show();
+                BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "FCM-First Mode active (zero idle ping)").show();
             }
             refreshStatus(context);
         });
         controlCard.addView(keepAliveSwitch, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        root.addView(controlCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        root.addView(controlCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+
+        TextInfoPrivacyCell boostHint = new TextInfoPrivacyCell(context);
+        boostHint.setText("Default OFF — official Google FCM handles calls & messages with zero extra battery or status-bar notification. Turn ON only if you want an always-on socket on strict Redmi/Doze devices.");
+        root.addView(boostHint, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
 
         // --- Redmi / OEM Checklist Card ---
         LinearLayout oemCard = createCard(context);
         HeaderCell oemHeader = new HeaderCell(context);
         oemHeader.setText(DevicePowerHelper.isXiaomiDevice()
-                ? "Redmi / MIUI Protection Checklist"
+                ? "Redmi / MIUI Instant Wake Checklist"
                 : "Device Background Checklist");
         oemCard.addView(oemHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -145,19 +152,32 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         addSquircleRow(
                 oemCard, context, R.drawable.msg_notifications,
                 0xFF8B5CF6, 0xFF6D28D9,
-                "Minimize Persistent Notification",
-                "Channel",
+                "Boost Notification Channel",
+                "Settings",
                 false,
                 () -> DevicePowerHelper.openNotificationChannelSettings(context, KeepAliveController.CHANNEL_ID)
         );
 
         root.addView(oemCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
 
-        // --- Firebase FCM & Telemetry Card ---
+        // --- Firebase FCM & Diagnostics Card ---
         LinearLayout fcmCard = createCard(context);
         HeaderCell fcmHeader = new HeaderCell(context);
         fcmHeader.setText("Firebase FCM & Diagnostics");
         fcmCard.addView(fcmHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        telegramRegValue = addSquircleRow(
+                fcmCard, context, R.drawable.msg_notifications,
+                0xFF16A34A, 0xFF15803D,
+                "Telegram FCM Server Status",
+                "Checking...",
+                true,
+                () -> {
+                    KeepAliveController.forceRefreshFcmToken(context);
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Refreshing FCM token & registering with Telegram...").show();
+                    AndroidUtilities.runOnUIThread(() -> refreshStatus(context), 1500);
+                }
+        );
 
         addSquircleRow(
                 fcmCard, context, R.drawable.msg_notifications,
@@ -175,11 +195,14 @@ public class KeepAliveSettingsActivity extends BaseFragment {
                 "Checking...",
                 true,
                 () -> {
-                    String token = KeepAliveConfig.getInstance().getFcmToken();
+                    String token = !TextUtils.isEmpty(SharedConfig.pushString)
+                            ? SharedConfig.pushString
+                            : KeepAliveConfig.getInstance().getFcmToken();
                     if (!TextUtils.isEmpty(token)) {
                         copyText(context, "FCM Token", token);
                     } else {
-                        BulletinFactory.of(this).createErrorBulletin("Add real google-services.json for com.ranonex.chat to get FCM token").show();
+                        KeepAliveController.forceRefreshFcmToken(context);
+                        BulletinFactory.of(this).createErrorBulletin("Fetching FCM token from Firebase...").show();
                     }
                 }
         );
@@ -196,21 +219,21 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         telemetryValue = addSquircleRow(
                 fcmCard, context, R.drawable.msg_calls,
                 0xFF10B981, 0xFF047857,
-                "Pulse & Auto-Restarts",
+                "Reconnect & Pulse Telemetry",
                 "--",
                 false,
                 () -> {
-                    KeepAliveController.ensureRunning(context);
+                    KeepAliveController.registerNetworkWatcher(context);
                     KeepAliveController.nudgeConnections();
                     refreshStatus(context);
-                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Socket heartbeat nudged").show();
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Network connection checked").show();
                 }
         );
 
         root.addView(fcmCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
 
         TextInfoPrivacyCell footer = new TextInfoPrivacyCell(context);
-        footer.setText("Keep-Alive maintains Telegram's lightweight MTProto connection so incoming AI & regular calls ring instantly even if swiped from Recents. On Xiaomi/Redmi, enable both Battery 'No Restrictions' and 'Autostart' once.");
+        footer.setText("Tap 'Telegram FCM Server Status' after linking your Firebase Service Account JSON on my.telegram.org to immediately register this device for zero-ping FCM push notifications.");
         root.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         refreshStatus(context);
@@ -243,8 +266,8 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         topRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(context);
-        title.setText("24/7 Live Connection");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 19);
+        title.setText("Instant Call & Push Delivery");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.5f);
         title.setTypeface(AndroidUtilities.bold());
         title.setTextColor(Color.WHITE);
         topRow.addView(title, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
@@ -272,37 +295,53 @@ public class KeepAliveSettingsActivity extends BaseFragment {
 
     private void refreshStatus(Context context) {
         KeepAliveConfig config = KeepAliveConfig.getInstance();
-        boolean enabled = config.isKeepAliveEnabled();
+        boolean boostEnabled = config.isKeepAliveEnabled();
         boolean unrestricted = DevicePowerHelper.isBatteryOptimizationIgnored(context);
+        boolean tgRegistered = UserConfig.getInstance(UserConfig.selectedAccount).registeredForPush
+                && !TextUtils.isEmpty(SharedConfig.pushString);
 
         if (keepAliveSwitch != null) {
-            keepAliveSwitch.setChecked(enabled);
+            keepAliveSwitch.setChecked(boostEnabled);
         }
         if (heroStatusPill != null) {
-            if (!enabled) {
-                heroStatusPill.setText("PAUSED");
-            } else if (unrestricted) {
-                heroStatusPill.setText("24/7 ACTIVE");
+            if (boostEnabled) {
+                heroStatusPill.setText("24/7 BOOST ACTIVE");
+            } else if (tgRegistered) {
+                heroStatusPill.setText("FCM PUSH ACTIVE");
             } else {
-                heroStatusPill.setText("SETUP NEEDED");
+                heroStatusPill.setText("FCM SETUP PENDING");
             }
         }
         if (heroMetaView != null) {
-            String batteryLine = unrestricted ? "Battery Unrestricted" : "Battery Restricted (Tap Checklist)";
+            String batteryLine = unrestricted ? "Battery Unrestricted" : "Battery Restricted (Recommended for Doze)";
             heroMetaView.setText(DevicePowerHelper.getDeviceBrandLabel() + " · " + batteryLine);
         }
         if (batteryStatusValue != null) {
             batteryStatusValue.setText(unrestricted ? "Unrestricted ✓" : "Restricted !");
             batteryStatusValue.setTextColor(unrestricted ? 0xFF16A34A : 0xFFEA580C);
         }
+        if (telegramRegValue != null) {
+            if (tgRegistered) {
+                telegramRegValue.setText("Registered ✓ (Tap to Sync)");
+                telegramRegValue.setTextColor(0xFF16A34A);
+            } else {
+                String statusHint = !TextUtils.isEmpty(SharedConfig.pushStringStatus)
+                        ? SharedConfig.pushStringStatus
+                        : "Tap to Register";
+                telegramRegValue.setText("Not Registered (" + statusHint + ")");
+                telegramRegValue.setTextColor(0xFFEA580C);
+            }
+        }
         if (fcmStatusValue != null) {
-            String token = config.getFcmToken();
+            String token = !TextUtils.isEmpty(SharedConfig.pushString)
+                    ? SharedConfig.pushString
+                    : config.getFcmToken();
             if (!TextUtils.isEmpty(token)) {
                 String shortTok = token.length() > 12 ? token.substring(0, 12) + "…" : token;
                 fcmStatusValue.setText("Active (" + shortTok + ")");
                 fcmStatusValue.setTextColor(0xFF16A34A);
             } else {
-                fcmStatusValue.setText("Needs google-services.json");
+                fcmStatusValue.setText("Tap to Fetch");
                 fcmStatusValue.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             }
         }
@@ -317,7 +356,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         }
         if (telemetryValue != null) {
             long hb = config.getLastHeartbeatMs();
-            String hbText = hb > 0L ? formatTime(hb) : "Now";
+            String hbText = hb > 0L ? formatTime(hb) : "Ready";
             telemetryValue.setText(hbText + " · " + config.getRestartCount() + " wakes");
         }
     }
@@ -398,7 +437,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         value.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
         value.setSingleLine(true);
         value.setEllipsize(TextUtils.TruncateAt.END);
-        value.setMaxWidth(AndroidUtilities.dp(165));
+        value.setMaxWidth(AndroidUtilities.dp(175));
         row.addView(value, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         row.setOnClickListener(v -> onClick.run());

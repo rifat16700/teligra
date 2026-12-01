@@ -10,22 +10,36 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import android.text.TextUtils;
 
+import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.messaging.FirebaseMessaging;
+
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationsService;
+import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
+import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UserConfig;
 import org.telegram.tgnet.ConnectionsManager;
 import org.telegram.ui.LaunchActivity;
 
 /**
- * Core 24/7 Keep-Alive controller: promotes NotificationsService to a minimal-priority silent foreground service,
- * keeps AlarmManager + JobScheduler watchdogs active, and nudges MTProto connections on wakeups.
+ * Coordinates FCM-first push reliability, real-time NetworkCallback instant reconnects,
+ * and optional 24/7 Boost Mode (remoteMessaging foreground service + socket health watchdogs).
  */
 public final class KeepAliveController {
 
@@ -34,6 +48,45 @@ public final class KeepAliveController {
     private static final int ALARM_REQUEST_CODE = 9411;
     private static final int RESTART_ALARM_REQUEST_CODE = 9412;
     private static final long WATCHDOG_INTERVAL_MS = 15L * 60L * 1000L;
+    private static final long HEALTH_CHECK_INTERVAL_MS = 3L * 60L * 1000L;
+    private static final long RECONNECT_DEBOUNCE_MS = 1500L;
+
+    private static final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private static volatile boolean networkCallbackRegistered = false;
+    private static volatile Context watcherAppCtx;
+
+    private static final Runnable reconnectRunnable = () -> {
+        Context ctx = watcherAppCtx != null ? watcherAppCtx : ApplicationLoader.applicationContext;
+        if (ctx != null) {
+            onNetworkRestored(ctx);
+        }
+    };
+
+    private static final Runnable healthCheckRunnable = new Runnable() {
+        @Override
+        public void run() {
+            Context ctx = watcherAppCtx != null ? watcherAppCtx : ApplicationLoader.applicationContext;
+            if (!KeepAliveConfig.getInstance().isKeepAliveEnabled() || ctx == null) {
+                return;
+            }
+            try {
+                if (ApplicationLoader.isNetworkOnline()) {
+                    for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                        if (UserConfig.getInstance(a).isClientActivated()) {
+                            ConnectionsManager cm = ConnectionsManager.getInstance(a);
+                            if (cm.getConnectionState() != ConnectionsManager.ConnectionStateConnected) {
+                                cm.setPushConnectionEnabled(true);
+                                cm.checkConnection();
+                                cm.resumeNetworkMaybe();
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {
+            }
+            mainHandler.postDelayed(this, HEALTH_CHECK_INTERVAL_MS);
+        }
+    };
 
     private KeepAliveController() {}
 
@@ -41,6 +94,7 @@ public final class KeepAliveController {
         if (ctx == null) {
             return false;
         }
+        registerNetworkWatcher(ctx);
         if (KeepAliveConfig.getInstance().isKeepAliveEnabled()) {
             ensureRunning(ctx);
             return true;
@@ -48,11 +102,67 @@ public final class KeepAliveController {
         return false;
     }
 
+    public static void registerNetworkWatcher(Context ctx) {
+        if (ctx == null || networkCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return;
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        watcherAppCtx = appCtx;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) appCtx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return;
+            }
+            cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(@NonNull Network network) {
+                    scheduleDebouncedReconnect();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities caps) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                        scheduleDebouncedReconnect();
+                    }
+                }
+            });
+            networkCallbackRegistered = true;
+        } catch (Throwable ignore) {
+        }
+    }
+
+    private static void scheduleDebouncedReconnect() {
+        mainHandler.removeCallbacks(reconnectRunnable);
+        mainHandler.postDelayed(reconnectRunnable, RECONNECT_DEBOUNCE_MS);
+    }
+
+    private static void onNetworkRestored(Context appCtx) {
+        boolean boostEnabled = KeepAliveConfig.getInstance().isKeepAliveEnabled();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            try {
+                if (UserConfig.getInstance(a).isClientActivated()) {
+                    ConnectionsManager cm = ConnectionsManager.getInstance(a);
+                    if (boostEnabled) {
+                        cm.setPushConnectionEnabled(true);
+                    }
+                    cm.checkConnection();
+                    cm.resumeNetworkMaybe();
+                }
+            } catch (Throwable ignore) {
+            }
+        }
+        if (boostEnabled) {
+            ensureRunning(appCtx);
+        }
+    }
+
     public static void ensureRunning(Context ctx) {
         if (ctx == null || !KeepAliveConfig.getInstance().isKeepAliveEnabled()) {
             return;
         }
         Context appCtx = ctx.getApplicationContext();
+        watcherAppCtx = appCtx;
+        registerNetworkWatcher(appCtx);
 
         try {
             SharedPreferences prefs = MessagesController.getGlobalNotificationsSettings();
@@ -64,6 +174,8 @@ public final class KeepAliveController {
             }
         } catch (Throwable ignore) {
         }
+
+        nudgeConnections();
 
         Intent serviceIntent = new Intent(appCtx, NotificationsService.class);
         try {
@@ -79,6 +191,8 @@ public final class KeepAliveController {
 
         scheduleWatchdogAlarm(appCtx);
         KeepAliveJobService.schedulePeriodic(appCtx);
+        mainHandler.removeCallbacks(healthCheckRunnable);
+        mainHandler.postDelayed(healthCheckRunnable, HEALTH_CHECK_INTERVAL_MS);
     }
 
     public static void promoteToForeground(Service service) {
@@ -99,7 +213,7 @@ public final class KeepAliveController {
             Notification notification = new NotificationCompat.Builder(service, CHANNEL_ID)
                     .setSmallIcon(R.drawable.notification)
                     .setContentTitle("Ranonex Chat")
-                    .setContentText("Connected for instant calls & messages")
+                    .setContentText("24/7 Boost Mode active")
                     .setOngoing(true)
                     .setSilent(true)
                     .setShowWhen(false)
@@ -110,7 +224,7 @@ public final class KeepAliveController {
                     .build();
 
             if (Build.VERSION.SDK_INT >= 34) {
-                service.startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                service.startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
             } else {
                 service.startForeground(NOTIFICATION_ID, notification);
             }
@@ -141,6 +255,7 @@ public final class KeepAliveController {
     public static void stopKeepAlive(Context ctx) {
         if (ctx == null) return;
         Context appCtx = ctx.getApplicationContext();
+        mainHandler.removeCallbacks(healthCheckRunnable);
         try {
             AlarmManager am = (AlarmManager) appCtx.getSystemService(Context.ALARM_SERVICE);
             if (am != null) {
@@ -157,15 +272,42 @@ public final class KeepAliveController {
     }
 
     public static void nudgeConnections() {
+        boolean boostEnabled = KeepAliveConfig.getInstance().isKeepAliveEnabled();
         for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
             try {
                 if (UserConfig.getInstance(a).isClientActivated()) {
-                    ConnectionsManager.getInstance(a).resumeNetworkMaybe();
+                    ConnectionsManager cm = ConnectionsManager.getInstance(a);
+                    if (boostEnabled) {
+                        cm.setPushConnectionEnabled(true);
+                    }
+                    cm.checkConnection();
+                    cm.resumeNetworkMaybe();
                 }
             } catch (Throwable ignore) {
             }
         }
         KeepAliveConfig.getInstance().markHeartbeat();
+    }
+
+    public static void forceRefreshFcmToken(Context ctx) {
+        final Context appCtx = ctx != null ? ctx.getApplicationContext() : ApplicationLoader.applicationContext;
+        if (appCtx == null) return;
+        try {
+            FirebaseApp.initializeApp(appCtx);
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (!task.isSuccessful()) {
+                    SharedConfig.pushStringStatus = "__FIREBASE_FAILED__";
+                    PushListenerController.sendRegistrationToServer(PushListenerController.PUSH_TYPE_FIREBASE, null);
+                    return;
+                }
+                String token = task.getResult();
+                if (!TextUtils.isEmpty(token)) {
+                    KeepAliveConfig.getInstance().setFcmToken(token);
+                    PushListenerController.sendRegistrationToServer(PushListenerController.PUSH_TYPE_FIREBASE, token);
+                }
+            });
+        } catch (Throwable ignore) {
+        }
     }
 
     private static void scheduleWatchdogAlarm(Context ctx) {
@@ -203,10 +345,10 @@ public final class KeepAliveController {
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
-                    "Background Connection",
+                    "24/7 Boost Connection",
                     NotificationManager.IMPORTANCE_MIN
             );
-            channel.setDescription("Keeps Ranonex Chat connected for instant incoming calls and messages");
+            channel.setDescription("Optional always-on background socket for Ranonex Chat");
             channel.setShowBadge(false);
             channel.enableLights(false);
             channel.enableVibration(false);
