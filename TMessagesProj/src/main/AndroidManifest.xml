@@ -50,6 +50,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- CUSTOM_HOOK_START -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- CUSTOM_HOOK_END -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.INSTALL_SHORTCUT" />
@@ -679,6 +682,22 @@
             android:name="org.telegram.custom.aicall.AiQuickStatusActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
+            android:exported="false" />
+        <receiver
+            android:name="org.telegram.custom.push.KeepAliveWatchdogReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="org.telegram.custom.push.ACTION_KEEP_ALIVE_TICK" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="org.telegram.custom.push.KeepAliveJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="false" />
         <!-- CUSTOM_HOOK_END -->
 

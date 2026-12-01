@@ -2,8 +2,8 @@
 
 **Purpose**: Track every hook location for disaster recovery after upstream rebase.
 
-**Last Updated**: 2026-11-29
-**Total Hooks**: 24
+**Last Updated**: 2026-12-01
+**Total Hooks**: 29
 
 ---
 
@@ -35,6 +35,11 @@
 | 22 | Telegram/TMessagesProj/src/main/java/org/telegram/ui/ProfileActivity.java | ProfileActivity | phoneRow onClick | `org.telegram.custom.aicall.AiCallHooks.onProfilePhoneOptions(ProfileActivity.this, user, o);` | feature/ai-auto-answer | ✅ Active |
 | 23 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/voip/VoIPService.java | VoIPService | showIncomingNotification | `org.telegram.custom.aicall.AiCallHooks.onBuildIncomingNotification(this, builder);` | feature/ai-auto-answer | ✅ Active |
 | 24 | Telegram/TMessagesProj/src/main/AndroidManifest.xml | AndroidManifest | application | `<receiver AiStatusWidgetProvider> + <activity AiQuickStatusActivity>` | feature/ai-auto-answer | ✅ Active |
+| 25 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/NotificationsService.java | NotificationsService | onCreate / onStartCommand / onTaskRemoved / onDestroy | `KeepAliveController.promoteToForeground(this)` + `KeepAliveController.onServiceTaskRemovedOrDestroyed(this)` | feature/ai-auto-answer | ✅ Active |
+| 26 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java | ApplicationLoader | startPushService | `if (org.telegram.custom.push.KeepAliveController.onStartPushService(applicationContext)) return;` | feature/ai-auto-answer | ✅ Active |
+| 27 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java | GcmPushListenerService | onMessageReceived / onNewToken | `CustomFcmRouter.onMessageReceived(this, data)` + `CustomFcmRouter.onNewToken(token)` | feature/ai-auto-answer | ✅ Active |
+| 28 | Telegram/TMessagesProj/src/main/AndroidManifest.xml | AndroidManifest | manifest / application | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` + `<receiver KeepAliveWatchdogReceiver>` + `<service KeepAliveJobService>` | feature/ai-auto-answer | ✅ Active |
+| 29 | Telegram/TMessagesProj_AppStandalone/build.gradle | build.gradle | buildTypes (debug / standalone) | Commented `applicationIdSuffix ".web"` for exact `com.ranonex.chat` package ID | feature/ai-auto-answer | ✅ Active |
 
 ---
 

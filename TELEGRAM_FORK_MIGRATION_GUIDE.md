@@ -62,7 +62,18 @@ Copy the entire folder below as-is into the new Telegram fork at `TMessagesProj/
 | `AiCallDetailActivity.java` | Two-tab Call Detail screen (`Recording & Chat` \| `বাংলা সামারি`) with WAV players, theme-adaptive chat bubbles, and quick Caller Note editor |
 | `AiCallChatFragment.java` | Standalone live chat fragment launchable from notification (`ACTION_OPEN_CHAT_UI`) |
 
-### E. Shared Support Packages (`org.telegram.custom.*`)
+### E. 24/7 Background Keep-Alive, Watchdogs & Custom FCM (`org.telegram.custom.push`)
+| File | Responsibility |
+|---|---|
+| `KeepAliveConfig.java` | Persistent preferences for 24/7 Keep-Alive toggle, cached FCM token, heartbeat timestamps, and restart counter |
+| `DevicePowerHelper.java` | OEM detection + 1-tap Xiaomi/Redmi (MIUI/HyperOS), Oppo/Realme, Vivo, Samsung, Huawei Autostart, Battery "No Restrictions", Background Pop-up, and notification channel settings launchers |
+| `KeepAliveController.java` | Promotes `NotificationsService` to silent `IMPORTANCE_MIN` `dataSync` foreground service, keeps AlarmManager + JobScheduler watchdogs active, and nudges MTProto connections |
+| `KeepAliveJobService.java` | `JobService` (`9401` periodic 15m + `9402` immediate fallback) ensuring service and MTProto sockets survive process kills |
+| `KeepAliveWatchdogReceiver.java` | `BroadcastReceiver` handling `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `QUICKBOOT_POWERON`, and alarm watchdog ticks |
+| `CustomFcmRouter.java` | Intercepts custom `"ranonex_type"` FCM payloads for high-priority alerts & wakeups while passing normal Telegram payloads to `PushListenerController` |
+| `KeepAliveSettingsActivity.java` | Native Telegram settings UI with live status Hero Card, Redmi/OEM protection checklist, notification channel minimizer, and FCM diagnostics |
+
+### F. Shared Support Packages (`org.telegram.custom.*`)
 - `TMessagesProj/src/main/java/org/telegram/custom/features/FeatureManager.java`
 - `TMessagesProj/src/main/java/org/telegram/custom/hooks/CustomHooks.java`
 - `TMessagesProj/src/main/java/org/telegram/custom/utils/CustomLogger.java`
@@ -244,8 +255,14 @@ When you fork a newer version of Telegram, apply **ONLY** these exact `// CUSTOM
                 // CUSTOM_HOOK_END
 ```
 
-### 13) `TMessagesProj/src/main/AndroidManifest.xml` (1 manifest hook + 5 widget XML files)
-- Register `AiStatusWidgetProvider` + `AiQuickStatusActivity` right after `ContactsWidgetService`:
+### 13) `TMessagesProj/src/main/AndroidManifest.xml` (2 manifest hooks + 5 widget XML files)
+- Add battery optimization exemption permission right after `RECEIVE_BOOT_COMPLETED`:
+```xml
+    <!-- CUSTOM_HOOK_START -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- CUSTOM_HOOK_END -->
+```
+- Register `AiStatusWidgetProvider`, `AiQuickStatusActivity`, `KeepAliveWatchdogReceiver`, and `KeepAliveJobService` right after `ContactsWidgetService`:
 ```xml
         <!-- CUSTOM_HOOK_START -->
         <receiver android:name="org.telegram.custom.aicall.AiStatusWidgetProvider" android:exported="false">
@@ -262,9 +279,58 @@ When you fork a newer version of Telegram, apply **ONLY** these exact `// CUSTOM
             android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:exported="false" />
+        <receiver
+            android:name="org.telegram.custom.push.KeepAliveWatchdogReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="org.telegram.custom.push.ACTION_KEEP_ALIVE_TICK" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="org.telegram.custom.push.KeepAliveJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
         <!-- CUSTOM_HOOK_END -->
 ```
 - Copy the widget resources (`res/layout/ai_status_widget.xml`, `res/xml/ai_status_widget_info.xml`, `res/drawable/ai_widget_bg.xml`, `ai_widget_btn_primary.xml`, `ai_widget_btn_secondary.xml`).
+
+### 14) `TMessagesProj/src/main/java/org/telegram/messenger/NotificationsService.java` (4 hooks in 1 file)
+- `onCreate()`: `org.telegram.custom.push.KeepAliveController.promoteToForeground(this);`
+- `onStartCommand(...)`: `org.telegram.custom.push.KeepAliveController.promoteToForeground(this);`
+- `onTaskRemoved(Intent rootIntent)`: `org.telegram.custom.push.KeepAliveController.onServiceTaskRemovedOrDestroyed(this);`
+- `onDestroy()`: `org.telegram.custom.push.KeepAliveController.onServiceTaskRemovedOrDestroyed(this);`
+
+### 15) `TMessagesProj/src/main/java/org/telegram/messenger/ApplicationLoader.java` (1 hook)
+- Top of `startPushService()`:
+```java
+        // CUSTOM_HOOK_START
+        if (org.telegram.custom.push.KeepAliveController.onStartPushService(applicationContext)) return;
+        // CUSTOM_HOOK_END
+```
+
+### 16) `TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java` (2 hooks)
+- `onMessageReceived(...)` before `PushListenerController.processRemoteMessage(...)`:
+```java
+        // CUSTOM_HOOK_START
+        if (org.telegram.custom.push.CustomFcmRouter.onMessageReceived(this, data)) return;
+        // CUSTOM_HOOK_END
+```
+- `onNewToken(...)` at top of method:
+```java
+        // CUSTOM_HOOK_START
+        org.telegram.custom.push.CustomFcmRouter.onNewToken(token);
+        // CUSTOM_HOOK_END
+```
+
+### 17) Package Name Configuration (`com.ranonex.chat`)
+- `gradle.properties`: `APP_PACKAGE=com.ranonex.chat`
+- `TMessagesProj_AppStandalone/build.gradle`: Comment `applicationIdSuffix ".web"` inside `buildTypes.debug` and `buildTypes.standalone` wrapped in `// CUSTOM_HOOK_START` / `// CUSTOM_HOOK_END`.
+- Replace all `google-services.json` files (`TMessagesProj/`, `TMessagesProj_App/`, `TMessagesProj_AppStandalone/`) with Firebase config matching `com.ranonex.chat`.
 
 ---
 

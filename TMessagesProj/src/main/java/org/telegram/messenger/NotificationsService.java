@@ -19,10 +19,16 @@ public class NotificationsService extends Service {
     public void onCreate() {
         super.onCreate();
         ApplicationLoader.postInitApplication();
+        // CUSTOM_HOOK_START
+        org.telegram.custom.push.KeepAliveController.promoteToForeground(this);
+        // CUSTOM_HOOK_END
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // CUSTOM_HOOK_START
+        org.telegram.custom.push.KeepAliveController.promoteToForeground(this);
+        // CUSTOM_HOOK_END
         return START_STICKY;
     }
 
@@ -31,8 +37,19 @@ public class NotificationsService extends Service {
         return null;
     }
 
+    // CUSTOM_HOOK_START
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        org.telegram.custom.push.KeepAliveController.onServiceTaskRemovedOrDestroyed(this);
+    }
+    // CUSTOM_HOOK_END
+
     public void onDestroy() {
         super.onDestroy();
+        // CUSTOM_HOOK_START
+        org.telegram.custom.push.KeepAliveController.onServiceTaskRemovedOrDestroyed(this);
+        // CUSTOM_HOOK_END
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
         if (preferences.getBoolean("pushService", true)) {
             Intent intent = new Intent("org.telegram.start");

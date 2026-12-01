@@ -27,11 +27,18 @@ public class GcmPushListenerService extends FirebaseMessagingService {
             FileLog.d("FCM received data: " + data + " from: " + from);
         }
 
+        // CUSTOM_HOOK_START
+        if (org.telegram.custom.push.CustomFcmRouter.onMessageReceived(this, data)) return;
+        // CUSTOM_HOOK_END
+
         PushListenerController.processRemoteMessage(PushListenerController.PUSH_TYPE_FIREBASE, data.get("p"), time);
     }
 
     @Override
     public void onNewToken(@NonNull String token) {
+        // CUSTOM_HOOK_START
+        org.telegram.custom.push.CustomFcmRouter.onNewToken(token);
+        // CUSTOM_HOOK_END
         AndroidUtilities.runOnUIThread(() -> {
             if (BuildVars.LOGS_ENABLED) {
                 FileLog.d("Refreshed FCM token: " + token);
