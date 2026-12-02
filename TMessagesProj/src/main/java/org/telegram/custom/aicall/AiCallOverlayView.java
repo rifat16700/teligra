@@ -10,11 +10,15 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
@@ -69,6 +73,9 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
 
     private ScrollView chatScrollView;
     private LinearLayout chatMessagesContainer;
+
+    private LinearLayout liveDirectiveBar;
+    private EditText directiveInput;
 
     private FrameLayout listenBtnCircle;
     private TextView listenLabel;
@@ -248,13 +255,84 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
                 + AndroidUtilities.dp(18);
         LinearLayout dockWrap = new LinearLayout(context);
         dockWrap.setOrientation(LinearLayout.VERTICAL);
-        dockWrap.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(14), AndroidUtilities.dp(20), bottomPad);
+        dockWrap.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), bottomPad);
         GradientDrawable dockBg = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[] { 0x000A1018, 0xCC0A1018, 0xEE080D14 });
         dockWrap.setBackground(dockBg);
         expandedContainer.addView(dockWrap,
                 LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // --- Live Mid-Call AI Instruction & Data Injection Bar ---
+        liveDirectiveBar = new LinearLayout(context);
+        liveDirectiveBar.setOrientation(LinearLayout.VERTICAL);
+        liveDirectiveBar.setPadding(0, 0, 0, AndroidUtilities.dp(12));
+
+        HorizontalScrollView chipsScroll = new HorizontalScrollView(context);
+        chipsScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chipsRow = new LinearLayout(context);
+        chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] quickDirectives = { "Ask reason", "Call back later", "I'm busy", "Take message" };
+        for (int q = 0; q < quickDirectives.length; q++) {
+            final String qText = quickDirectives[q];
+            TextView chip = new TextView(context);
+            chip.setText(qText);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+            chip.setTypeface(AndroidUtilities.bold());
+            chip.setTextColor(0xFFE0F2FE);
+            chip.setPadding(AndroidUtilities.dp(11), AndroidUtilities.dp(5), AndroidUtilities.dp(11), AndroidUtilities.dp(5));
+            GradientDrawable cBg = new GradientDrawable();
+            cBg.setCornerRadius(AndroidUtilities.dp(14));
+            cBg.setColor(0x2838BDF8);
+            cBg.setStroke(AndroidUtilities.dp(1), 0x4438BDF8);
+            chip.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), cBg, cBg));
+            chip.setOnClickListener(v -> sendLiveDirective(qText));
+            chipsRow.addView(chip, LayoutHelper.createLinear(
+                    LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, q < quickDirectives.length - 1 ? 7 : 0, 0));
+        }
+        chipsScroll.addView(chipsRow, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+        liveDirectiveBar.addView(chipsScroll,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        LinearLayout inputRow = new LinearLayout(context);
+        inputRow.setOrientation(LinearLayout.HORIZONTAL);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        inputRow.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(4), AndroidUtilities.dp(5), AndroidUtilities.dp(4));
+        GradientDrawable inputBg = new GradientDrawable();
+        inputBg.setCornerRadius(AndroidUtilities.dp(22));
+        inputBg.setColor(0xCC182534);
+        inputBg.setStroke(AndroidUtilities.dp(1), 0x30FFFFFF);
+        inputRow.setBackground(inputBg);
+
+        directiveInput = new EditText(context);
+        directiveInput.setBackground(null);
+        directiveInput.setHint("Whisper info, answer, or instruction to AI...");
+        directiveInput.setHintTextColor(0xFF7D93A8);
+        directiveInput.setTextColor(Color.WHITE);
+        directiveInput.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        directiveInput.setSingleLine(true);
+        directiveInput.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        directiveInput.setPadding(0, AndroidUtilities.dp(6), AndroidUtilities.dp(8), AndroidUtilities.dp(6));
+        directiveInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                submitDirectiveInput();
+                return true;
+            }
+            return false;
+        });
+        inputRow.addView(directiveInput, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+
+        TextView sendDirectiveBtn = new TextView(context);
+        sendDirectiveBtn.setText("➤");
+        sendDirectiveBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
+        sendDirectiveBtn.setTextColor(Color.WHITE);
+        sendDirectiveBtn.setGravity(Gravity.CENTER);
+        sendDirectiveBtn.setBackground(createCircleRipple(0xFF2AABEE, 0x55FFFFFF));
+        sendDirectiveBtn.setOnClickListener(v -> submitDirectiveInput());
+        inputRow.addView(sendDirectiveBtn, LayoutHelper.createLinear(34, 34));
+
+        liveDirectiveBar.addView(inputRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        dockWrap.addView(liveDirectiveBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         LinearLayout buttonsRow = new LinearLayout(context);
         buttonsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -456,6 +534,32 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         return tv;
     }
 
+    private void submitDirectiveInput() {
+        if (directiveInput == null) {
+            return;
+        }
+        String text = directiveInput.getText() != null ? directiveInput.getText().toString().trim() : "";
+        if (text.isEmpty()) {
+            return;
+        }
+        if (sendLiveDirective(text)) {
+            directiveInput.setText("");
+            AndroidUtilities.hideKeyboard(directiveInput);
+        }
+    }
+
+    private boolean sendLiveDirective(String directive) {
+        if (directive == null || directive.trim().isEmpty()) {
+            return false;
+        }
+        boolean sent = AiAudioBridge.getInstance().injectLiveInstruction(directive);
+        Context ctx = getContext();
+        if (!sent && ctx != null) {
+            Toast.makeText(ctx, "AI voice session not active yet", Toast.LENGTH_SHORT).show();
+        }
+        return sent;
+    }
+
     private void showRingingBannerOnly() {
         isMinimized = true;
         expandedContainer.setVisibility(GONE);
@@ -463,6 +567,10 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         ringingBanner.setVisibility(VISIBLE);
         setClickable(false);
         setFocusable(false);
+        setFocusableInTouchMode(false);
+        if (directiveInput != null) {
+            AndroidUtilities.hideKeyboard(directiveInput);
+        }
         bringToFront();
     }
 
@@ -473,6 +581,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         expandedContainer.setVisibility(VISIBLE);
         setClickable(true);
         setFocusable(true);
+        setFocusableInTouchMode(true);
         bringToFront();
         rebuildChatBubbles();
     }
@@ -484,6 +593,10 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         minimizedPill.setVisibility(VISIBLE);
         setClickable(false);
         setFocusable(false);
+        setFocusableInTouchMode(false);
+        if (directiveInput != null) {
+            AndroidUtilities.hideKeyboard(directiveInput);
+        }
         bringToFront();
     }
 
@@ -499,6 +612,10 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         ringingBanner.setVisibility(GONE);
         setClickable(false);
         setFocusable(false);
+        setFocusableInTouchMode(false);
+        if (directiveInput != null) {
+            AndroidUtilities.hideKeyboard(directiveInput);
+        }
         setVisibility(GONE);
     }
 
@@ -553,6 +670,9 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
         String statusText;
         int dotColor;
         boolean isAi = state.getMode() == AiCallSessionState.Mode.AI_HANDLING;
+        if (liveDirectiveBar != null) {
+            liveDirectiveBar.setVisibility(isAi ? VISIBLE : GONE);
+        }
         if (isAi) {
             String prefix = state.isVideo() ? "Video AI Avatar" : "AI Answering";
             statusText = state.isAnonymousListenIn() ? (prefix + " (Listening) · " + timerStr)

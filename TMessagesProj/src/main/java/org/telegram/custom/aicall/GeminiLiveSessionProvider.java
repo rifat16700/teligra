@@ -120,6 +120,38 @@ public final class GeminiLiveSessionProvider implements AiSessionProvider {
         }
     }
 
+    public boolean sendLiveOwnerDirective(final String directive) {
+        if (directive == null || directive.trim().isEmpty()) {
+            return false;
+        }
+        final String clean = directive.trim();
+        final WebSocket ws = this.webSocket;
+        if (!active || !setupComplete || ws == null || !ws.isOpen()) {
+            return false;
+        }
+        AiAudioBridge.getInstance().getMemory().addOrAppendEntry("OWNER", "Live instruction → AI: " + clean, false);
+        if (sessionState != null) {
+            sessionState.appendTranscript("Owner Note", clean);
+        }
+        new Thread(() -> {
+            try {
+                String prompt = "[LIVE OWNER INSTRUCTION — Apply immediately on this call. Use this info/answer naturally when speaking to the caller, and do NOT say you received a text message or instruction]: "
+                        + clean;
+                JSONObject turn = new JSONObject()
+                        .put("role", "user")
+                        .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)));
+                JSONObject clientContent = new JSONObject()
+                        .put("turns", new JSONArray().put(turn))
+                        .put("turnComplete", true);
+                ws.sendText(new JSONObject().put("clientContent", clientContent).toString());
+                CustomLogger.i(TAG, "Injected live owner directive to single Gemini WS.");
+            } catch (Throwable t) {
+                CustomLogger.w(TAG, "Failed sending live owner directive: " + t.getMessage());
+            }
+        }, "AiSingleDirectiveThread").start();
+        return true;
+    }
+
     @Override
     public synchronized void stopSession() {
         active = false;
@@ -283,18 +315,24 @@ public final class GeminiLiveSessionProvider implements AiSessionProvider {
             }
 
             JSONObject inTrans = sc.optJSONObject("inputTranscription");
-            if (inTrans != null && sessionState != null) {
+            if (inTrans != null) {
                 String txt = inTrans.optString("text", "");
                 if (!txt.isEmpty()) {
-                    sessionState.appendTranscript("Caller", txt);
+                    AiAudioBridge.getInstance().getMemory().addOrAppendEntry("CALLER", txt, true);
+                    if (sessionState != null && !txt.trim().isEmpty()) {
+                        sessionState.appendTranscript("Caller", txt);
+                    }
                 }
             }
 
             JSONObject outTrans = sc.optJSONObject("outputTranscription");
-            if (outTrans != null && sessionState != null) {
+            if (outTrans != null) {
                 String txt = outTrans.optString("text", "");
                 if (!txt.isEmpty()) {
-                    sessionState.appendTranscript("AI", txt);
+                    AiAudioBridge.getInstance().getMemory().addOrAppendEntry("AI", txt, true);
+                    if (sessionState != null && !txt.trim().isEmpty()) {
+                        sessionState.appendTranscript("AI", txt);
+                    }
                 }
             }
 
@@ -369,6 +407,11 @@ public final class GeminiLiveSessionProvider implements AiSessionProvider {
             StringBuilder sys = new StringBuilder();
             sys.append("You are answering a live Telegram voice call on behalf of the owner. ");
             sys.append("Speak naturally, politely, and concisely. Answer strictly based on the owner's saved information below.\n");
+            sys.append("\n[Server-Side Speech Verification]\n");
+            sys.append("You are on a live phone line that may have background noise, fan/traffic sounds, breathing, clicks, or silence. ");
+            sys.append("ONLY respond when you hear actual intelligible human speech directed at you. ");
+            sys.append("Completely ignore background noise, static, or silence—never hallucinate or invent speech. ");
+            sys.append("If a human clearly speaks too softly or unclearly to understand, politely ask them once to repeat.\n");
             if (!profileInstruction.isEmpty()) {
                 sys.append("\n[Role & Use-Case Profile: ").append(config.getProfileLabel()).append("]\n")
                         .append(profileInstruction).append("\n");
@@ -402,7 +445,7 @@ public final class GeminiLiveSessionProvider implements AiSessionProvider {
         if ("AUDIO".equals(modality)) {
             setup.put("outputAudioTranscription", new JSONObject());
         }
-        setup.put("realtimeInputConfig", DualModelOrchestrator.buildFastVadConfig());
+        setup.put("realtimeInputConfig", DualModelOrchestrator.buildSpeechVerifiedVadConfig(state != null && state.isVideo()));
 
         return new JSONObject().put("setup", setup).toString();
     }

@@ -183,7 +183,11 @@ public final class CallContextMemory {
         StringBuilder sb = new StringBuilder();
         sb.append("You are answering a live Telegram voice call on behalf of the owner. ");
         sb.append("Speak naturally in polite Bengali/Banglish or the caller's language, keep replies concise, and follow the owner's information below.\n");
-        sb.append("IMPORTANT: If the input is exactly [UNCLEAR], politely ask the caller to repeat because of background noise (e.g., 'Sorry, shobder karone bujhte parini, ektu abar bolben?').\n");
+        sb.append("\n[Server-Side Speech Verification]\n");
+        sb.append("You are on a live phone line that may have background noise, fan/traffic sounds, breathing, clicks, or silence. ");
+        sb.append("ONLY respond when you hear actual intelligible human speech directed at you. ");
+        sb.append("Completely ignore background noise, static, or silence—never hallucinate or invent speech. ");
+        sb.append("If a human clearly speaks too softly or unclearly to understand, politely ask them once to repeat.\n");
         if (!profileInstruction.isEmpty()) {
             sb.append("\n[Role & Use-Case Profile: ").append(config.getProfileLabel()).append("]\n")
                     .append(profileInstruction).append("\n");

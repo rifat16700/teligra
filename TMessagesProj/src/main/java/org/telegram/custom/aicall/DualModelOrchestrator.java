@@ -87,6 +87,8 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     private volatile boolean transcribeFallbackTried = false;
     private volatile String activeTranscribeModel = "";
 
+    private final Runnable pendingOrigFlushRunnable = () -> flushPendingOrigTextIfAny();
+
     private AiCallSessionState sessionState;
     private PcmRingBuffer aiOutputBuffer;
     private String currentOwnerData = "";
@@ -112,6 +114,51 @@ public final class DualModelOrchestrator implements AiSessionProvider {
 
     public boolean isConnectedOrWarm() {
         return active && ((speakerWs != null && speakerWs.isOpen()) || (transcribeWs != null && transcribeWs.isOpen()));
+    }
+
+    public synchronized void ensureTranscribeRunning() {
+        if (!active || sessionState == null || !sessionState.isTranscriptBuffering()) {
+            return;
+        }
+        if (transcribeWs == null || !transcribeWs.isOpen()) {
+            String apiKey = AiCallConfig.getInstance().getApiKey();
+            if (apiKey != null && !apiKey.trim().isEmpty()) {
+                transcribeFallbackTried = false;
+                startTranscribeLoop(apiKey, false);
+            }
+        }
+    }
+
+    public boolean sendLiveOwnerDirective(final String directive) {
+        if (directive == null || directive.trim().isEmpty()) {
+            return false;
+        }
+        final String clean = directive.trim();
+        final WebSocket ws = this.speakerWs;
+        if (!active || !speakerSetupComplete || ws == null || !ws.isOpen()) {
+            return false;
+        }
+        memory.addOrAppendEntry("OWNER", "Live instruction → AI: " + clean, false);
+        if (sessionState != null) {
+            sessionState.appendTranscript("Owner Note", clean);
+        }
+        new Thread(() -> {
+            try {
+                String prompt = "[LIVE OWNER INSTRUCTION — Apply immediately on this call. Use this info/answer naturally when speaking to the caller, and do NOT say you received a text message or instruction]: "
+                        + clean;
+                JSONObject turn = new JSONObject()
+                        .put("role", "user")
+                        .put("parts", new JSONArray().put(new JSONObject().put("text", prompt)));
+                JSONObject clientContent = new JSONObject()
+                        .put("turns", new JSONArray().put(turn))
+                        .put("turnComplete", true);
+                ws.sendText(new JSONObject().put("clientContent", clientContent).toString());
+                CustomLogger.i(TAG, "Injected live owner directive to Gemini speaker WS.");
+            } catch (Throwable t) {
+                CustomLogger.w(TAG, "Failed sending live owner directive: " + t.getMessage());
+            }
+        }, "AiDirectiveThread").start();
+        return true;
     }
 
     @Override
@@ -270,6 +317,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     }
 
     private synchronized void stopTranscribeOnly() {
+        AndroidUtilities.cancelRunOnUIThread(pendingOrigFlushRunnable);
         transcribeSetupComplete = false;
         latestOwnerMono16k = null;
         transcribeInputQueue.clear();
@@ -490,8 +538,9 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             JSONObject inTrans = sc.optJSONObject("inputTranscription");
             if (inTrans != null) {
                 String txt = inTrans.optString("text", "");
-                boolean parallelTranscribeReady = transcribeSetupComplete && sessionState != null
-                        && sessionState.isTranscriptBuffering();
+                boolean parallelTranscribeReady = transcribeSetupComplete
+                        && transcribeWs != null && transcribeWs.isOpen()
+                        && sessionState != null && sessionState.isTranscriptBuffering();
                 if (!txt.isEmpty() && !parallelTranscribeReady) {
                     memory.addOrAppendEntry("CALLER", txt, true);
                     if (sessionState != null && !txt.trim().isEmpty()) {
@@ -589,7 +638,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
         setup.put("generationConfig", generationConfig);
         setup.put("inputAudioTranscription", new JSONObject());
         setup.put("outputAudioTranscription", new JSONObject());
-        setup.put("realtimeInputConfig", buildFastVadConfig());
+        setup.put("realtimeInputConfig", buildSpeechVerifiedVadConfig(sessionState != null && sessionState.isVideo()));
         if (modelId.contains("gemini-2.5")) {
             setup.put("enableAffectiveDialog", true);
         }
@@ -671,11 +720,12 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                                 setup.put("outputAudioTranscription", new JSONObject());
                             } else if (TRANSCRIBE_LIVE_MODEL_ID.equals(selectedModel)) {
                                 genConfig.put("responseModalities", new JSONArray().put("TEXT"));
-                                setup.put("inputAudioTranscription", new JSONObject());
+                                setup.put("inputAudioTranscription",
+                                        new JSONObject().put("languageCodes", new JSONArray()));
                             } else {
                                 genConfig.put("responseModalities", new JSONArray().put("AUDIO"));
                                 setup.put("inputAudioTranscription", new JSONObject());
-                                setup.put("realtimeInputConfig", buildFastVadConfig());
+                                setup.put("realtimeInputConfig", buildSpeechVerifiedVadConfig(false));
                             }
 
                             setup.put("generationConfig", genConfig);
@@ -769,6 +819,8 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                     if (!inLang.isEmpty()) {
                         pendingOrigLang = inLang;
                     }
+                    AndroidUtilities.cancelRunOnUIThread(pendingOrigFlushRunnable);
+                    AndroidUtilities.runOnUIThread(pendingOrigFlushRunnable, 1800L);
                 } else {
                     memory.addOrAppendEntry(role, inTxt, true);
                     if (sessionState != null && !inTxt.trim().isEmpty()) {
@@ -800,6 +852,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             }
 
             if (transcribeIsTranslateMode && !outTxt.isEmpty()) {
+                AndroidUtilities.cancelRunOnUIThread(pendingOrigFlushRunnable);
                 String origSnapshot = pendingOrigText.trim();
                 String origLangSnap = pendingOrigLang.trim();
                 boolean diff = !origSnapshot.isEmpty()
@@ -816,6 +869,7 @@ public final class DualModelOrchestrator implements AiSessionProvider {
                     sessionState.appendTranscript(label, outTxt);
                 }
                 pendingOrigText = "";
+                pendingOrigLang = "";
             } else if (!transcribeIsTranslateMode && !outTxt.isEmpty() && !sawInputTransForCurrentTurn) {
                 memory.addOrAppendEntry(role, outTxt, true);
                 if (sessionState != null && !outTxt.trim().isEmpty()) {
@@ -824,18 +878,28 @@ public final class DualModelOrchestrator implements AiSessionProvider {
             }
 
             if (sc.optBoolean("turnComplete", false)) {
-                if (transcribeIsTranslateMode && !pendingOrigText.trim().isEmpty()) {
-                    memory.addOrAppendEntry(role, pendingOrigText.trim(), true);
-                    if (sessionState != null) {
-                        sessionState.appendTranscript(label, pendingOrigText.trim());
-                    }
-                }
-                pendingOrigText = "";
-                pendingOrigLang = "";
+                AndroidUtilities.cancelRunOnUIThread(pendingOrigFlushRunnable);
+                flushPendingOrigTextIfAny();
                 sawInputTransForCurrentTurn = false;
             }
         } catch (Throwable t) {
             CustomLogger.e(TAG, "Error parsing transcribe JSON", t);
+        }
+    }
+
+    private void flushPendingOrigTextIfAny() {
+        String snap = pendingOrigText.trim();
+        pendingOrigText = "";
+        pendingOrigLang = "";
+        if (snap.isEmpty() || !transcribeIsTranslateMode) {
+            return;
+        }
+        boolean isAiTurn = sessionState != null && sessionState.isAiActive();
+        String role = isAiTurn ? "CALLER" : "OWNER";
+        String label = isAiTurn ? "Caller" : "Owner/Call";
+        memory.addOrAppendEntry(role, snap, true);
+        if (sessionState != null) {
+            sessionState.appendTranscript(label, snap);
         }
     }
 
@@ -892,12 +956,22 @@ public final class DualModelOrchestrator implements AiSessionProvider {
     }
 
     static JSONObject buildFastVadConfig() throws Exception {
+        return buildSpeechVerifiedVadConfig(false);
+    }
+
+    static JSONObject buildSpeechVerifiedVadConfig(boolean isVideo) throws Exception {
         JSONObject vad = new JSONObject();
         vad.put("disabled", false);
-        vad.put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH");
-        vad.put("endOfSpeechSensitivity", "END_SENSITIVITY_HIGH");
-        vad.put("silenceDurationMs", 480);
-        return new JSONObject().put("automaticActivityDetection", vad);
+        vad.put("startOfSpeechSensitivity", "START_SENSITIVITY_LOW");
+        vad.put("prefixPaddingMs", 300);
+        vad.put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW");
+        vad.put("silenceDurationMs", 800);
+        JSONObject cfg = new JSONObject();
+        cfg.put("automaticActivityDetection", vad);
+        cfg.put("turnCoverage", isVideo
+                ? "TURN_INCLUDES_AUDIO_ACTIVITY_AND_ALL_VIDEO"
+                : "TURN_INCLUDES_ONLY_ACTIVITY");
+        return cfg;
     }
 
     private static void sendPcm16kBatch(WebSocket ws, byte[] pcm16k) {

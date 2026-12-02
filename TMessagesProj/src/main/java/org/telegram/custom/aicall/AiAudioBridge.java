@@ -125,6 +125,9 @@ public final class AiAudioBridge {
             if (!alreadyPrewarmed || !(activeProvider == dualOrchestrator && dualOrchestrator.isConnectedOrWarm())) {
                 activeProvider.startSession(state, ownerData, aiOutputBuffer);
             }
+            if (activeProvider == dualOrchestrator) {
+                dualOrchestrator.ensureTranscribeRunning();
+            }
             if (state.isAiActive() && activeProvider == dualOrchestrator) {
                 dualOrchestrator.onAiCallConnected();
             }
@@ -171,6 +174,16 @@ public final class AiAudioBridge {
         } else {
             monitorPlayer.stop();
         }
+    }
+
+    public boolean injectLiveInstruction(String directive) {
+        if (sessionProvider == dualOrchestrator) {
+            return dualOrchestrator.sendLiveOwnerDirective(directive);
+        }
+        if (sessionProvider == singleProvider) {
+            return singleProvider.sendLiveOwnerDirective(directive);
+        }
+        return false;
     }
 
     public synchronized File onCallEnded() {
