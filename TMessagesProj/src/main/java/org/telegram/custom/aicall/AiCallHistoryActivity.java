@@ -1,8 +1,11 @@
 package org.telegram.custom.aicall;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -20,6 +23,8 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
@@ -33,9 +38,10 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Native Telegram Calls-style Archive grouped by Caller (1 row per caller).
- * Tapping a caller opens AiCallerProfileActivity showing Caller Data,
- * learned History Data, "Call by AI", and every recorded call with that person.
+ * Max-level Telegram Calls + Chat Folders style Call Archive:
+ * - Centered Folder-style visual header with live cloud sync pill
+ * - Official ShadowSectionCell (greydivider) edge-to-edge white sections
+ * - Grouped 1 row per caller with call-count badge, Bengali summary preview, and duration
  */
 public class AiCallHistoryActivity extends BaseFragment {
 
@@ -58,6 +64,8 @@ public class AiCallHistoryActivity extends BaseFragment {
     }
 
     private static final int MENU_SYNC_SAVED = 1;
+    private TextView headerStatsPill;
+    private HeaderCell callersHeaderCell;
     private LinearLayout listContainer;
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("dd MMM, HH:mm", Locale.US);
     private boolean initialCloudSyncTriggered = false;
@@ -75,15 +83,7 @@ public class AiCallHistoryActivity extends BaseFragment {
                 if (id == -1) {
                     finishFragment();
                 } else if (id == MENU_SYNC_SAVED) {
-                    BulletinFactory.of(AiCallHistoryActivity.this)
-                            .createSimpleBulletin(R.raw.info, "Syncing calls & recordings from Saved Messages...")
-                            .show();
-                    SavedMessagesSyncManager.syncFromSavedMessages(currentAccount, count -> {
-                        reloadList();
-                        BulletinFactory.of(AiCallHistoryActivity.this)
-                                .createSimpleBulletin(R.raw.contact_check, "Synced " + count + " calls from Saved Messages")
-                                .show();
-                    });
+                    triggerCloudSync(true);
                 }
             }
         });
@@ -97,18 +97,122 @@ public class AiCallHistoryActivity extends BaseFragment {
         scrollView.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // --- Centered Visual Header (Telegram Chat Folders style) ---
+        root.addView(buildVisualHeader(context),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        ShadowSectionCell shadow = new ShadowSectionCell(context);
+        shadow.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+        root.addView(shadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        // --- Edge-to-Edge Grouped Callers Section ---
+        LinearLayout callersSection = new LinearLayout(context);
+        callersSection.setOrientation(LinearLayout.VERTICAL);
+        callersSection.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+
+        callersHeaderCell = new HeaderCell(context);
+        callersHeaderCell.setText("Callers");
+        callersSection.addView(callersHeaderCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
         listContainer = new LinearLayout(context);
         listContainer.setOrientation(LinearLayout.VERTICAL);
-        listContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        root.addView(listContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        callersSection.addView(listContainer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        root.addView(callersSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
-        info.setText("Calls are grouped by caller. Tap any contact to view all their call recordings, Bengali summaries, Caller Data, and past call history.");
+        info.setText("Calls are grouped per contact. Tap any caller for recordings, live translated transcripts, Bengali voice summaries, and Saved Messages cloud restore.");
+        Drawable d = Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+        if (d != null) {
+            info.setBackground(d);
+        }
         root.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         reloadList();
         fragmentView = scrollView;
         return fragmentView;
+    }
+
+    private LinearLayout buildVisualHeader(Context context) {
+        LinearLayout header = new LinearLayout(context);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        header.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(20), AndroidUtilities.dp(24), AndroidUtilities.dp(20));
+
+        FrameLayout emblem = new FrameLayout(context);
+        GradientDrawable emblemBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF2AABEE, 0xFF1D74D2}
+        );
+        emblemBg.setShape(GradientDrawable.OVAL);
+        emblem.setBackground(emblemBg);
+        ImageView iv = new ImageView(context);
+        iv.setImageResource(R.drawable.call);
+        iv.setColorFilter(Color.WHITE);
+        emblem.addView(iv, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+        header.addView(emblem, LayoutHelper.createLinear(64, 64, 0, 0, 0, 12));
+
+        TextView title = new TextView(context);
+        title.setText("Call Archive & Cloud Sync");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+        title.setTypeface(AndroidUtilities.bold());
+        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+
+        headerStatsPill = new TextView(context);
+        headerStatsPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        headerStatsPill.setTypeface(AndroidUtilities.bold());
+        headerStatsPill.setTextColor(0xFF1D74D2);
+        headerStatsPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+        GradientDrawable pillBg = new GradientDrawable();
+        pillBg.setCornerRadius(AndroidUtilities.dp(12));
+        pillBg.setColor(0x182AABEE);
+        headerStatsPill.setBackground(pillBg);
+        header.addView(headerStatsPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        TextView sub = new TextView(context);
+        sub.setText("Recordings, live translations & Bengali summaries synced with Saved Messages.");
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        sub.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        sub.setGravity(Gravity.CENTER);
+        sub.setLineSpacing(AndroidUtilities.dp(2), 1f);
+        header.addView(sub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+
+        TextView syncBtn = new TextView(context);
+        syncBtn.setText("↻ Sync from Saved Messages");
+        syncBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        syncBtn.setTypeface(AndroidUtilities.bold());
+        syncBtn.setTextColor(Color.WHITE);
+        syncBtn.setGravity(Gravity.CENTER);
+        syncBtn.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), 0);
+        GradientDrawable btnBg = new GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{0xFF2AABEE, 0xFF1D8ED1}
+        );
+        btnBg.setCornerRadius(AndroidUtilities.dp(18));
+        syncBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), btnBg, btnBg));
+        syncBtn.setOnClickListener(v -> triggerCloudSync(true));
+        header.addView(syncBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36));
+
+        return header;
+    }
+
+    private void triggerCloudSync(boolean showBulletin) {
+        if (showBulletin) {
+            BulletinFactory.of(this)
+                    .createSimpleBulletin(R.raw.info, "Syncing calls & recordings from Saved Messages...")
+                    .show();
+        }
+        SavedMessagesSyncManager.syncFromSavedMessages(currentAccount, count -> {
+            reloadList();
+            if (showBulletin) {
+                BulletinFactory.of(this)
+                        .createSimpleBulletin(R.raw.contact_check, "Synced " + count + " calls from Saved Messages")
+                        .show();
+            }
+        });
     }
 
     @Override
@@ -118,11 +222,7 @@ public class AiCallHistoryActivity extends BaseFragment {
         reloadList();
         if (!initialCloudSyncTriggered) {
             initialCloudSyncTriggered = true;
-            SavedMessagesSyncManager.syncFromSavedMessages(currentAccount, count -> {
-                if (count > 0) {
-                    reloadList();
-                }
-            });
+            triggerCloudSync(false);
         }
     }
 
@@ -148,52 +248,40 @@ public class AiCallHistoryActivity extends BaseFragment {
         }
 
         List<CallerGroup> groups = new ArrayList<>(grouped.values());
-        if (actionBar != null) {
-            actionBar.setSubtitle(groups.isEmpty()
-                    ? "Recordings & Bengali Summaries"
-                    : groups.size() + (groups.size() == 1 ? " contact" : " contacts") + " · " + records.size() + " calls");
+        if (headerStatsPill != null) {
+            headerStatsPill.setText(groups.isEmpty()
+                    ? "● Cloud Backup Ready"
+                    : ("● " + groups.size() + (groups.size() == 1 ? " Contact" : " Contacts") + " · " + records.size() + " Calls"));
+        }
+        if (callersHeaderCell != null) {
+            callersHeaderCell.setText(groups.isEmpty() ? "Callers" : ("Callers (" + groups.size() + ")"));
         }
 
         if (groups.isEmpty()) {
-            listContainer.setBackgroundColor(Color.TRANSPARENT);
-
             LinearLayout emptyWrap = new LinearLayout(context);
             emptyWrap.setOrientation(LinearLayout.VERTICAL);
             emptyWrap.setGravity(Gravity.CENTER);
-            emptyWrap.setPadding(AndroidUtilities.dp(32), AndroidUtilities.dp(72), AndroidUtilities.dp(32), AndroidUtilities.dp(56));
-
-            FrameLayout iconCircle = new FrameLayout(context);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.OVAL);
-            bg.setColor(0x202AABEE);
-            iconCircle.setBackground(bg);
-            ImageView icon = new ImageView(context);
-            icon.setImageResource(R.drawable.call);
-            icon.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
-            iconCircle.addView(icon, LayoutHelper.createFrame(32, 32, Gravity.CENTER));
-            emptyWrap.addView(iconCircle, LayoutHelper.createLinear(72, 72, 0, 0, 0, 16));
+            emptyWrap.setPadding(AndroidUtilities.dp(32), AndroidUtilities.dp(32), AndroidUtilities.dp(32), AndroidUtilities.dp(36));
 
             TextView emptyTitle = new TextView(context);
             emptyTitle.setText("No AI Call Summaries Yet");
-            emptyTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+            emptyTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
             emptyTitle.setTypeface(AndroidUtilities.bold());
             emptyTitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             emptyTitle.setGravity(Gravity.CENTER);
             emptyWrap.addView(emptyTitle);
 
             TextView emptySub = new TextView(context);
-            emptySub.setText("Completed calls will appear here grouped per caller with recordings, Bengali summaries, and caller history.");
-            emptySub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+            emptySub.setText("Completed calls appear here grouped per caller. On a new phone, tap 'Sync from Saved Messages' above.");
+            emptySub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
             emptySub.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             emptySub.setGravity(Gravity.CENTER);
             emptySub.setLineSpacing(AndroidUtilities.dp(3), 1f);
-            emptyWrap.addView(emptySub, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 8, 0, 0));
+            emptyWrap.addView(emptySub, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 0));
 
             listContainer.addView(emptyWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
             return;
         }
-
-        listContainer.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
 
         for (int i = 0; i < groups.size(); i++) {
             final CallerGroup group = groups.get(i);
@@ -204,41 +292,40 @@ public class AiCallHistoryActivity extends BaseFragment {
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setBackground(Theme.getSelectorDrawable(true));
-            row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(11), AndroidUtilities.dp(16), AndroidUtilities.dp(11));
+            row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(12), AndroidUtilities.dp(16), AndroidUtilities.dp(12));
 
-            // 50dp Telegram Gradient Avatar + Call Count Badge
             FrameLayout avatarWrap = new FrameLayout(context);
             TextView avatar = new TextView(context);
             avatar.setText(getInitials(group.peerName));
-            avatar.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
+            avatar.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
             avatar.setTypeface(AndroidUtilities.bold());
             avatar.setTextColor(Color.WHITE);
             avatar.setGravity(Gravity.CENTER);
-            int cIdx = Math.abs(group.peerName.hashCode()) % AVATAR_TOP.length;
-            GradientDrawable circle = new GradientDrawable(
+            int colorIdx = Math.abs(group.peerName.hashCode()) % AVATAR_TOP.length;
+            GradientDrawable avatarBg = new GradientDrawable(
                     GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{AVATAR_TOP[cIdx], AVATAR_BOTTOM[cIdx]});
-            circle.setShape(GradientDrawable.OVAL);
-            avatar.setBackground(circle);
+                    new int[]{AVATAR_TOP[colorIdx], AVATAR_BOTTOM[colorIdx]});
+            avatarBg.setShape(GradientDrawable.OVAL);
+            avatar.setBackground(avatarBg);
             avatarWrap.addView(avatar, LayoutHelper.createFrame(50, 50));
 
-            TextView badge = new TextView(context);
-            badge.setText(callCount > 99 ? "99+" : String.valueOf(callCount));
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10);
-            badge.setTypeface(AndroidUtilities.bold());
-            badge.setTextColor(Color.WHITE);
-            badge.setGravity(Gravity.CENTER);
-            badge.setPadding(AndroidUtilities.dp(4), 0, AndroidUtilities.dp(4), 0);
-            GradientDrawable badgeBg = new GradientDrawable();
-            badgeBg.setCornerRadius(AndroidUtilities.dp(10));
-            badgeBg.setColor(0xFF2AABEE);
-            badgeBg.setStroke(AndroidUtilities.dp(2), Theme.getColor(Theme.key_windowBackgroundWhite));
-            badge.setBackground(badgeBg);
-            avatarWrap.addView(badge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 18, Gravity.BOTTOM | Gravity.END));
+            if (callCount > 1) {
+                TextView badge = new TextView(context);
+                badge.setText(String.valueOf(callCount));
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f);
+                badge.setTypeface(AndroidUtilities.bold());
+                badge.setTextColor(Color.WHITE);
+                badge.setGravity(Gravity.CENTER);
+                badge.setPadding(AndroidUtilities.dp(5), 0, AndroidUtilities.dp(5), 0);
+                GradientDrawable bBg = new GradientDrawable();
+                bBg.setCornerRadius(AndroidUtilities.dp(9));
+                bBg.setColor(0xFF2AABEE);
+                bBg.setStroke(AndroidUtilities.dp(1.5f), Theme.getColor(Theme.key_windowBackgroundWhite));
+                badge.setBackground(bBg);
+                avatarWrap.addView(badge, LayoutHelper.createFrame(LayoutHelper.WRAP_CONTENT, 18, Gravity.END | Gravity.BOTTOM));
+            }
+            row.addView(avatarWrap, LayoutHelper.createLinear(52, 52, 0, 0, 14, 0));
 
-            row.addView(avatarWrap, LayoutHelper.createLinear(52, 52, 0, 0, 12, 0));
-
-            // Right content column
             LinearLayout col = new LinearLayout(context);
             col.setOrientation(LinearLayout.VERTICAL);
             row.addView(col, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));

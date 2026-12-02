@@ -199,7 +199,6 @@ public final class AiCallHooks {
         if (AiCallActionBus.ACTION_TAKE_OVER.equals(action)
                 || AiCallActionBus.ACTION_HANDOVER_TO_AI.equals(action)
                 || AiCallActionBus.ACTION_TOGGLE_LISTEN_IN.equals(action)
-                || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)) {
                 || AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)
                 || AiCallActionBus.ACTION_ANSWER_WITH_AI.equals(action)
                 || AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER.equals(action)) {

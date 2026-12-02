@@ -36,14 +36,19 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Max-level Telegram-native settings screen (Chat Folders / Notifications style):
- * centered clean visual header, edge-to-edge white sections separated by Telegram ShadowSectionCell,
- * live FCM registration status + 1-tap sync, and Redmi/MIUI battery & autostart checklist.
+ * Max-level Telegram Chat Folders / Notifications style screen:
+ * - Centered visual header with Live 3-node Delivery Diagram:
+ *   [Telegram] ──► [Google FCM] ──► [This Phone]
+ * - Edge-to-edge white sections separated by Telegram ShadowSectionCell (greydivider)
+ * - Live FCM registration status + 1-tap sync & Redmi/MIUI instant wake checklist
  */
 public class KeepAliveSettingsActivity extends BaseFragment {
 
     private TextView headerStatusPill;
     private TextView headerSubtitleView;
+    private TextView flowNodeTg;
+    private TextView flowNodeFcm;
+    private TextView flowNodePhone;
     private TextCheckCell keepAliveSwitch;
     private TextView batteryStatusValue;
     private TextView telegramRegValue;
@@ -76,7 +81,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         scrollView.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // --- Centered Visual Header (Telegram Chat Folders / Passcode style) ---
+        // --- Centered Visual Header + Live 3-Node Delivery Diagram ---
         root.addView(buildVisualHeader(context),
                 LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
@@ -249,7 +254,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
     private LinearLayout buildVisualHeader(Context context) {
         LinearLayout header = createEdgeSection(context);
         header.setGravity(Gravity.CENTER_HORIZONTAL);
-        header.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(22), AndroidUtilities.dp(24), AndroidUtilities.dp(20));
+        header.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(18));
 
         FrameLayout emblem = new FrameLayout(context);
         GradientDrawable emblemBg = new GradientDrawable(
@@ -261,8 +266,8 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         ImageView iv = new ImageView(context);
         iv.setImageResource(R.drawable.msg_notifications);
         iv.setColorFilter(Color.WHITE);
-        emblem.addView(iv, LayoutHelper.createFrame(32, 32, Gravity.CENTER));
-        header.addView(emblem, LayoutHelper.createLinear(66, 66, 0, 0, 0, 12));
+        emblem.addView(iv, LayoutHelper.createFrame(30, 30, Gravity.CENTER));
+        header.addView(emblem, LayoutHelper.createLinear(62, 62, 0, 0, 0, 10));
 
         TextView title = new TextView(context);
         title.setText("Instant Call & Push Delivery");
@@ -276,10 +281,31 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         headerStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
         headerStatusPill.setTypeface(AndroidUtilities.bold());
         headerStatusPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
-        header.addView(headerStatusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+        header.addView(headerStatusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+
+        // Live 3-Node Visual Delivery Diagram: [Telegram] --> [Google FCM] --> [This Phone]
+        LinearLayout flowRow = new LinearLayout(context);
+        flowRow.setOrientation(LinearLayout.HORIZONTAL);
+        flowRow.setGravity(Gravity.CENTER);
+        flowRow.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10), AndroidUtilities.dp(10));
+        GradientDrawable flowBg = new GradientDrawable();
+        flowBg.setCornerRadius(AndroidUtilities.dp(14));
+        flowBg.setColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        flowRow.setBackground(flowBg);
+
+        flowNodeTg = createFlowNode(context, "● Telegram");
+        flowRow.addView(flowNodeTg);
+        flowRow.addView(createArrowView(context));
+        flowNodeFcm = createFlowNode(context, "● Google FCM");
+        flowRow.addView(flowNodeFcm);
+        flowRow.addView(createArrowView(context));
+        flowNodePhone = createFlowNode(context, "● This Phone");
+        flowRow.addView(flowNodePhone);
+
+        header.addView(flowRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
 
         headerSubtitleView = new TextView(context);
-        headerSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        headerSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         headerSubtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         headerSubtitleView.setGravity(Gravity.CENTER);
         headerSubtitleView.setLineSpacing(AndroidUtilities.dp(2), 1f);
@@ -288,12 +314,35 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         return header;
     }
 
+    private static TextView createFlowNode(Context context, String label) {
+        TextView tv = new TextView(context);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        tv.setTypeface(AndroidUtilities.bold());
+        tv.setPadding(AndroidUtilities.dp(9), AndroidUtilities.dp(5), AndroidUtilities.dp(9), AndroidUtilities.dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(AndroidUtilities.dp(10));
+        bg.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    private static TextView createArrowView(Context context) {
+        TextView arrow = new TextView(context);
+        arrow.setText(" → ");
+        arrow.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        arrow.setTypeface(AndroidUtilities.bold());
+        arrow.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        return arrow;
+    }
+
     private void refreshStatus(Context context) {
         KeepAliveConfig config = KeepAliveConfig.getInstance();
         boolean boostEnabled = config.isKeepAliveEnabled();
         boolean unrestricted = DevicePowerHelper.isBatteryOptimizationIgnored(context);
-        boolean tgRegistered = UserConfig.getInstance(UserConfig.selectedAccount).registeredForPush
-                && !TextUtils.isEmpty(SharedConfig.pushString);
+        String fcmTok = !TextUtils.isEmpty(SharedConfig.pushString) ? SharedConfig.pushString : config.getFcmToken();
+        boolean hasToken = !TextUtils.isEmpty(fcmTok);
+        boolean tgRegistered = UserConfig.getInstance(UserConfig.selectedAccount).registeredForPush && hasToken;
 
         if (keepAliveSwitch != null) {
             keepAliveSwitch.setChecked(boostEnabled);
@@ -316,11 +365,16 @@ public class KeepAliveSettingsActivity extends BaseFragment {
             }
             headerStatusPill.setBackground(pillBg);
         }
+        if (flowNodeTg != null && flowNodeFcm != null && flowNodePhone != null) {
+            flowNodeTg.setTextColor(tgRegistered ? 0xFF16A34A : 0xFFEA580C);
+            flowNodeFcm.setTextColor(hasToken ? 0xFF16A34A : 0xFFEA580C);
+            flowNodePhone.setTextColor((unrestricted || boostEnabled) ? 0xFF16A34A : 0xFFEA580C);
+        }
         if (headerSubtitleView != null) {
             String batteryLine = unrestricted
-                    ? "Battery Unrestricted ✓ (Doze Ready)"
+                    ? "Battery Unrestricted ✓ (Instant Lock-Screen Wake)"
                     : "Allow Battery 'No Restrictions' below for instant lock-screen calls";
-            headerSubtitleView.setText(DevicePowerHelper.getDeviceBrandLabel() + "\n" + batteryLine);
+            headerSubtitleView.setText(DevicePowerHelper.getDeviceBrandLabel() + " · " + batteryLine);
         }
         if (batteryStatusValue != null) {
             batteryStatusValue.setText(unrestricted ? "Unrestricted ✓" : "Restricted !");
@@ -339,11 +393,8 @@ public class KeepAliveSettingsActivity extends BaseFragment {
             }
         }
         if (fcmStatusValue != null) {
-            String token = !TextUtils.isEmpty(SharedConfig.pushString)
-                    ? SharedConfig.pushString
-                    : config.getFcmToken();
-            if (!TextUtils.isEmpty(token)) {
-                String shortTok = token.length() > 12 ? token.substring(0, 12) + "…" : token;
+            if (hasToken) {
+                String shortTok = fcmTok.length() > 12 ? fcmTok.substring(0, 12) + "…" : fcmTok;
                 fcmStatusValue.setText("Active (" + shortTok + ")");
                 fcmStatusValue.setTextColor(0xFF16A34A);
             } else {

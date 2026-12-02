@@ -27,6 +27,7 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
@@ -38,8 +39,10 @@ import java.util.Locale;
 
 /**
  * Native Telegram-style Call Detail screen with two tabs:
- * 1. Recording & Chat: Telegram voice-note style audio player + authentic asymmetric chat bubbles.
- * 2. বাংলা সামারি: Bengali Voice Summary player + formatted Bengali explanation + Caller Memory card.
+ * 1. Recording & Chat: Telegram voice-note style audio player + authentic
+ * asymmetric chat bubbles.
+ * 2. বাংলা সামারি: Bengali Voice Summary player + formatted Bengali explanation
+ * + Caller Memory card.
  */
 public class AiCallDetailActivity extends BaseFragment {
     private static final String TAG = "AiCallDetailActivity";
@@ -89,12 +92,14 @@ public class AiCallDetailActivity extends BaseFragment {
         // --- Segmented Telegram Pill Switcher ---
         FrameLayout pillOuter = new FrameLayout(context);
         pillOuter.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        pillOuter.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16), AndroidUtilities.dp(10));
+        pillOuter.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(8), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(10));
         outerRoot.addView(pillOuter, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         LinearLayout pillTrack = new LinearLayout(context);
         pillTrack.setOrientation(LinearLayout.HORIZONTAL);
-        pillTrack.setPadding(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3));
+        pillTrack.setPadding(AndroidUtilities.dp(3), AndroidUtilities.dp(3), AndroidUtilities.dp(3),
+                AndroidUtilities.dp(3));
         GradientDrawable trackBg = new GradientDrawable();
         trackBg.setCornerRadius(AndroidUtilities.dp(12));
         trackBg.setColor(Theme.getColor(Theme.key_windowBackgroundGray));
@@ -132,8 +137,10 @@ public class AiCallDetailActivity extends BaseFragment {
 
         recordTabContent = buildRecordTab(context);
         summaryTabContent = buildSummaryTab(context);
-        tabContainer.addView(recordTabContent, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        tabContainer.addView(summaryTabContent, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        tabContainer.addView(recordTabContent,
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        tabContainer.addView(summaryTabContent,
+                LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         selectTab(0);
         fragmentView = outerRoot;
@@ -143,7 +150,8 @@ public class AiCallDetailActivity extends BaseFragment {
     private LinearLayout buildRecordTab(Context context) {
         LinearLayout wrap = new LinearLayout(context);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(24));
+        wrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14),
+                AndroidUtilities.dp(24));
 
         // Call Recording Player Card
         boolean hasLocalRecording = record.audioFilePath != null && new File(record.audioFilePath).exists();
@@ -152,7 +160,8 @@ public class AiCallDetailActivity extends BaseFragment {
         LinearLayout playerCard = createCard(context);
         playerCard.setOrientation(LinearLayout.HORIZONTAL);
         playerCard.setGravity(Gravity.CENTER_VERTICAL);
-        playerCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        playerCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14),
+                AndroidUtilities.dp(12));
 
         playCallCircleBtn = new TextView(context);
         playCallCircleBtn.setText(hasCloudRecording ? "⬇" : "▶");
@@ -203,9 +212,13 @@ public class AiCallDetailActivity extends BaseFragment {
                     : "No local WAV recording saved for this call"));
         callPlayerSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         callPlayerSubtitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        infoCol.addView(callPlayerSubtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+        infoCol.addView(callPlayerSubtitle,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 4));
+        infoCol.addView(createWaveformRow(context, canPlayRecording ? 0xFF2AABEE : 0xFF94A3B8, canPlayRecording),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 18, 0, 2, 0, 0));
 
-        wrap.addView(playerCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 14));
+        wrap.addView(playerCard,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 14));
 
         // Date / Serial pill centered above bubbles
         if (record.serialId != null && !record.serialId.isEmpty()) {
@@ -213,7 +226,8 @@ public class AiCallDetailActivity extends BaseFragment {
             serialPill.setText("Call ID · " + record.serialId);
             serialPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
             serialPill.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-            serialPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+            serialPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12),
+                    AndroidUtilities.dp(4));
             GradientDrawable pillBg = new GradientDrawable();
             pillBg.setCornerRadius(AndroidUtilities.dp(12));
             pillBg.setColor(isDarkTheme() ? 0x26FFFFFF : 0x12000000);
@@ -222,7 +236,8 @@ public class AiCallDetailActivity extends BaseFragment {
             LinearLayout centerWrap = new LinearLayout(context);
             centerWrap.setGravity(Gravity.CENTER_HORIZONTAL);
             centerWrap.addView(serialPill);
-            wrap.addView(centerWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+            wrap.addView(centerWrap,
+                    LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
         }
 
         if (record.messages == null || record.messages.isEmpty()) {
@@ -231,7 +246,8 @@ public class AiCallDetailActivity extends BaseFragment {
             empty.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
             empty.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
             empty.setGravity(Gravity.CENTER);
-            empty.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(32), AndroidUtilities.dp(16), AndroidUtilities.dp(24));
+            empty.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(32), AndroidUtilities.dp(16),
+                    AndroidUtilities.dp(24));
             wrap.addView(empty);
         } else {
             boolean dark = isDarkTheme();
@@ -248,7 +264,8 @@ public class AiCallDetailActivity extends BaseFragment {
                     sys.setText(e.text);
                     sys.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
                     sys.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-                    sys.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+                    sys.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12),
+                            AndroidUtilities.dp(4));
                     GradientDrawable sBg = new GradientDrawable();
                     sBg.setCornerRadius(AndroidUtilities.dp(12));
                     sBg.setColor(dark ? 0x22FFFFFF : 0x10000000);
@@ -257,7 +274,8 @@ public class AiCallDetailActivity extends BaseFragment {
                     LinearLayout center = new LinearLayout(context);
                     center.setGravity(Gravity.CENTER_HORIZONTAL);
                     center.addView(sys);
-                    wrap.addView(center, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 6));
+                    wrap.addView(center, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT,
+                            0, 6, 0, 6));
                     prevRole = e.role;
                     continue;
                 }
@@ -272,13 +290,15 @@ public class AiCallDetailActivity extends BaseFragment {
 
                 LinearLayout bubble = new LinearLayout(context);
                 bubble.setOrientation(LinearLayout.VERTICAL);
-                bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
+                bubble.setPadding(AndroidUtilities.dp(13), AndroidUtilities.dp(8), AndroidUtilities.dp(12),
+                        AndroidUtilities.dp(7));
                 bubble.setBackground(createTranscriptBubbleBg(dark, isCaller, isOwner));
 
                 if (showSender) {
                     TextView sender = new TextView(context);
                     if (isCaller) {
-                        sender.setText(record.peerName != null && !record.peerName.isEmpty() ? record.peerName : "Caller");
+                        sender.setText(
+                                record.peerName != null && !record.peerName.isEmpty() ? record.peerName : "Caller");
                         sender.setTextColor(dark ? 0xFF64B5F6 : 0xFF1D74D2);
                     } else if (isOwner) {
                         sender.setText("You");
@@ -289,7 +309,8 @@ public class AiCallDetailActivity extends BaseFragment {
                     }
                     sender.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
                     sender.setTypeface(AndroidUtilities.bold());
-                    bubble.addView(sender, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
+                    bubble.addView(sender, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT,
+                            LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
                 }
 
                 TextView msgTv = new TextView(context);
@@ -344,7 +365,8 @@ public class AiCallDetailActivity extends BaseFragment {
                 tsTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
                 tsTv.setTextColor(dark ? 0x99DCEBFA : 0xFF64748B);
                 tsTv.setGravity(Gravity.END);
-                bubble.addView(tsTv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+                bubble.addView(tsTv,
+                        LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
 
                 row.addView(bubble, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
                 wrap.addView(row, LayoutHelper.createLinear(
@@ -358,16 +380,16 @@ public class AiCallDetailActivity extends BaseFragment {
     private LinearLayout buildSummaryTab(Context context) {
         LinearLayout wrap = new LinearLayout(context);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(24));
 
-        // Bengali Voice Summary Card
+        // Bengali Voice Summary Edge Section
         boolean hasLocalVoice = record.summaryAudioFilePath != null && new File(record.summaryAudioFilePath).exists();
         boolean hasCloudVoice = !hasLocalVoice && record.summaryAudioMsgId != 0;
         boolean canPlayVoice = hasLocalVoice || hasCloudVoice;
-        LinearLayout voiceCard = createCard(context);
+        LinearLayout voiceCard = createEdgeSection(context);
         voiceCard.setOrientation(LinearLayout.HORIZONTAL);
         voiceCard.setGravity(Gravity.CENTER_VERTICAL);
-        voiceCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
+        voiceCard.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(14), AndroidUtilities.dp(18),
+                AndroidUtilities.dp(14));
 
         playSummaryCircleBtn = new TextView(context);
         playSummaryCircleBtn.setText(hasCloudVoice ? "⬇" : "▶");
@@ -418,12 +440,17 @@ public class AiCallDetailActivity extends BaseFragment {
                     : "Bengali voice explanation not available for this call"));
         summaryPlayerSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         summaryPlayerSubtitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        vCol.addView(summaryPlayerSubtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+        vCol.addView(summaryPlayerSubtitle,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 4));
+        vCol.addView(createWaveformRow(context, canPlayVoice ? 0xFF10B981 : 0xFF94A3B8, canPlayVoice),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 18, 0, 2, 0, 0));
 
-        wrap.addView(voiceCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        wrap.addView(voiceCard,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(wrap, context);
 
-        // Detailed Bengali Text Summary Card
-        LinearLayout textCard = createCard(context);
+        // Detailed Bengali Text Summary Edge Section
+        LinearLayout textCard = createEdgeSection(context);
         textCard.setOrientation(LinearLayout.VERTICAL);
 
         HeaderCell sumHeader = new HeaderCell(context);
@@ -439,12 +466,15 @@ public class AiCallDetailActivity extends BaseFragment {
         sumBody.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         sumBody.setLineSpacing(AndroidUtilities.dp(4.5f), 1f);
         sumBody.setTextIsSelectable(true);
-        sumBody.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(4), AndroidUtilities.dp(18), AndroidUtilities.dp(16));
+        sumBody.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(4), AndroidUtilities.dp(20),
+                AndroidUtilities.dp(16));
         textCard.addView(sumBody);
-        wrap.addView(textCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        wrap.addView(textCard,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(wrap, context);
 
-        // Caller Context & 2-3 Line Rolling Memory Card
-        LinearLayout callerCard = createCard(context);
+        // Caller Context & 2-3 Line Rolling Memory Edge Section
+        LinearLayout callerCard = createEdgeSection(context);
         callerCard.setOrientation(LinearLayout.VERTICAL);
 
         HeaderCell memHeader = new HeaderCell(context);
@@ -462,7 +492,8 @@ public class AiCallDetailActivity extends BaseFragment {
         callerDataBody.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
         callerDataBody.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         callerDataBody.setLineSpacing(AndroidUtilities.dp(3), 1f);
-        callerDataBody.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18), AndroidUtilities.dp(8));
+        callerDataBody.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(2), AndroidUtilities.dp(18),
+                AndroidUtilities.dp(8));
         callerCard.addView(callerDataBody);
 
         rollingMemoryView = new TextView(context);
@@ -487,7 +518,8 @@ public class AiCallDetailActivity extends BaseFragment {
         clearMemBtn.setOnClickListener(v -> {
             CallerProfileStore.getInstance().clearRollingMemory(record.peerUserId);
             rollingMemoryView.setText("Past Call Memory (2-3 Lines): Cleared");
-            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Cleared 2-3 line past-call memory").show();
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Cleared 2-3 line past-call memory")
+                    .show();
         });
         actionRow.addView(clearMemBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
 
@@ -503,6 +535,36 @@ public class AiCallDetailActivity extends BaseFragment {
         bg.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
         card.setBackground(bg);
         return card;
+    }
+
+    private static LinearLayout createEdgeSection(Context context) {
+        LinearLayout section = new LinearLayout(context);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        return section;
+    }
+
+    private static void addShadowSection(LinearLayout root, Context context) {
+        ShadowSectionCell shadow = new ShadowSectionCell(context);
+        shadow.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+        root.addView(shadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    private static LinearLayout createWaveformRow(Context context, int barColor, boolean active) {
+        final int[] heightsDp = {5, 9, 14, 8, 16, 12, 6, 15, 11, 7, 16, 13, 8, 14, 10, 6, 15, 9, 13, 7, 11, 6, 9, 5};
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int tinted = (barColor & 0x00FFFFFF) | (active ? 0xCC000000 : 0x55000000);
+        for (int h : heightsDp) {
+            View bar = new View(context);
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(AndroidUtilities.dp(1.5f));
+            bg.setColor(tinted);
+            bar.setBackground(bg);
+            row.addView(bar, LayoutHelper.createLinear(3, h, 0, 0, 3, 0));
+        }
+        return row;
     }
 
     private TextView createPillActionButton(Context context, String text, int accentColor) {
@@ -623,7 +685,7 @@ public class AiCallDetailActivity extends BaseFragment {
         if (isCaller) {
             gd = new GradientDrawable();
             gd.setColor(dark ? 0xFF1D2938 : 0xFFFFFFFF);
-            gd.setCornerRadii(new float[]{
+            gd.setCornerRadii(new float[] {
                     r(18), r(18),
                     r(18), r(18),
                     r(18), r(18),
@@ -632,7 +694,7 @@ public class AiCallDetailActivity extends BaseFragment {
         } else if (isOwner) {
             gd = new GradientDrawable();
             gd.setColor(dark ? 0xFF1B5E4B : 0xFFDCFCE7);
-            gd.setCornerRadii(new float[]{
+            gd.setCornerRadii(new float[] {
                     r(18), r(18),
                     r(18), r(18),
                     r(5), r(5),
@@ -641,7 +703,7 @@ public class AiCallDetailActivity extends BaseFragment {
         } else {
             gd = new GradientDrawable();
             gd.setColor(dark ? 0xFF2B5278 : 0xFFE0F2FE);
-            gd.setCornerRadii(new float[]{
+            gd.setCornerRadii(new float[] {
                     r(18), r(18),
                     r(18), r(18),
                     r(5), r(5),
