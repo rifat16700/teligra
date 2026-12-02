@@ -17,9 +17,11 @@ import android.widget.TextView;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.R;
 import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.ActionBarMenu;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.LayoutHelper;
 
 import java.text.SimpleDateFormat;
@@ -55,19 +57,33 @@ public class AiCallHistoryActivity extends BaseFragment {
         }
     }
 
+    private static final int MENU_SYNC_SAVED = 1;
     private LinearLayout listContainer;
     private final SimpleDateFormat timeFmt = new SimpleDateFormat("dd MMM, HH:mm", Locale.US);
+    private boolean initialCloudSyncTriggered = false;
 
     @Override
     public View createView(Context context) {
         actionBar.setBackButtonImage(R.drawable.ic_ab_back);
         actionBar.setAllowOverlayTitle(true);
         actionBar.setTitle("AI Call Archive");
+        ActionBarMenu menu = actionBar.createMenu();
+        menu.addItem(MENU_SYNC_SAVED, R.drawable.msg_retry);
         actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
             @Override
             public void onItemClick(int id) {
                 if (id == -1) {
                     finishFragment();
+                } else if (id == MENU_SYNC_SAVED) {
+                    BulletinFactory.of(AiCallHistoryActivity.this)
+                            .createSimpleBulletin(R.raw.info, "Syncing calls & recordings from Saved Messages...")
+                            .show();
+                    SavedMessagesSyncManager.syncFromSavedMessages(currentAccount, count -> {
+                        reloadList();
+                        BulletinFactory.of(AiCallHistoryActivity.this)
+                                .createSimpleBulletin(R.raw.contact_check, "Synced " + count + " calls from Saved Messages")
+                                .show();
+                    });
                 }
             }
         });
@@ -100,6 +116,14 @@ public class AiCallHistoryActivity extends BaseFragment {
         super.onResume();
         PostCallSummaryGenerator.retryPendingJobsAsync();
         reloadList();
+        if (!initialCloudSyncTriggered) {
+            initialCloudSyncTriggered = true;
+            SavedMessagesSyncManager.syncFromSavedMessages(currentAccount, count -> {
+                if (count > 0) {
+                    reloadList();
+                }
+            });
+        }
     }
 
     private void reloadList() {

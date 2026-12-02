@@ -3,10 +3,9 @@ package org.telegram.custom.push;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -26,6 +25,7 @@ import org.telegram.ui.ActionBar.ActionBar;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.BulletinFactory;
@@ -36,13 +36,14 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * Telegram-native settings screen for FCM-first push delivery, Telegram FCM registration status,
- * instant NetworkCallback reconnects, and optional 24/7 Boost Mode + Redmi/MIUI setup checklist.
+ * Max-level Telegram-native settings screen (Chat Folders / Notifications style):
+ * centered clean visual header, edge-to-edge white sections separated by Telegram ShadowSectionCell,
+ * live FCM registration status + 1-tap sync, and Redmi/MIUI battery & autostart checklist.
  */
 public class KeepAliveSettingsActivity extends BaseFragment {
 
-    private TextView heroStatusPill;
-    private TextView heroMetaView;
+    private TextView headerStatusPill;
+    private TextView headerSubtitleView;
     private TextCheckCell keepAliveSwitch;
     private TextView batteryStatusValue;
     private TextView telegramRegValue;
@@ -72,17 +73,17 @@ public class KeepAliveSettingsActivity extends BaseFragment {
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12),
-                AndroidUtilities.dp(24));
         scrollView.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // --- Hero Status Card ---
-        root.addView(buildHeroCard(context),
-                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        // --- Centered Visual Header (Telegram Chat Folders / Passcode style) ---
+        root.addView(buildVisualHeader(context),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        // --- Master Control Card ---
-        LinearLayout controlCard = createCard(context);
+        addShadowSection(root, context);
+
+        // --- Section 1: Boost Mode Master Switch ---
+        LinearLayout controlSection = createEdgeSection(context);
         keepAliveSwitch = new TextCheckCell(context);
         keepAliveSwitch.setTextAndCheck("24/7 Boost Mode (No-Sleep Socket)", config.isKeepAliveEnabled(), false);
         keepAliveSwitch.setOnClickListener(v -> {
@@ -99,23 +100,21 @@ public class KeepAliveSettingsActivity extends BaseFragment {
             }
             refreshStatus(context);
         });
-        controlCard.addView(keepAliveSwitch, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-        root.addView(controlCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+        controlSection.addView(keepAliveSwitch, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(controlSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        TextInfoPrivacyCell boostHint = new TextInfoPrivacyCell(context);
-        boostHint.setText("Default OFF — official Google FCM handles calls & messages with zero extra battery or status-bar notification. Turn ON only if you want an always-on socket on strict Redmi/Doze devices.");
-        root.addView(boostHint, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        addInfo(root, context, "Default OFF — official Google FCM wakes the app for calls & messages with zero idle battery usage. Turn ON only on strict Redmi/MIUI phones if needed.");
 
-        // --- Redmi / OEM Checklist Card ---
-        LinearLayout oemCard = createCard(context);
+        // --- Section 2: Redmi / OEM Checklist ---
+        LinearLayout oemSection = createEdgeSection(context);
         HeaderCell oemHeader = new HeaderCell(context);
         oemHeader.setText(DevicePowerHelper.isXiaomiDevice()
                 ? "Redmi / MIUI Instant Wake Checklist"
                 : "Device Background Checklist");
-        oemCard.addView(oemHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        oemSection.addView(oemHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         batteryStatusValue = addSquircleRow(
-                oemCard, context, R.drawable.msg_notifications,
+                oemSection, context, R.drawable.msg_notifications,
                 0xFF22C55E, 0xFF15803D,
                 "Battery: No Restrictions",
                 "Check",
@@ -130,7 +129,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         );
 
         addSquircleRow(
-                oemCard, context, R.drawable.msg_calls,
+                oemSection, context, R.drawable.msg_calls,
                 0xFF3B82F6, 0xFF1D4ED8,
                 "Enable Autostart",
                 "Open Settings",
@@ -140,7 +139,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
 
         if (DevicePowerHelper.isXiaomiDevice()) {
             addSquircleRow(
-                    oemCard, context, R.drawable.msg_notifications,
+                    oemSection, context, R.drawable.msg_notifications,
                     0xFFF59E0B, 0xFFD97706,
                     "Background Pop-up & Lock Screen",
                     "Allow",
@@ -150,7 +149,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         }
 
         addSquircleRow(
-                oemCard, context, R.drawable.msg_notifications,
+                oemSection, context, R.drawable.msg_notifications,
                 0xFF8B5CF6, 0xFF6D28D9,
                 "Boost Notification Channel",
                 "Settings",
@@ -158,16 +157,17 @@ public class KeepAliveSettingsActivity extends BaseFragment {
                 () -> DevicePowerHelper.openNotificationChannelSettings(context, KeepAliveController.CHANNEL_ID)
         );
 
-        root.addView(oemCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 10));
+        root.addView(oemSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(root, context);
 
-        // --- Firebase FCM & Diagnostics Card ---
-        LinearLayout fcmCard = createCard(context);
+        // --- Section 3: Firebase FCM & Diagnostics ---
+        LinearLayout fcmSection = createEdgeSection(context);
         HeaderCell fcmHeader = new HeaderCell(context);
         fcmHeader.setText("Firebase FCM & Diagnostics");
-        fcmCard.addView(fcmHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        fcmSection.addView(fcmHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         telegramRegValue = addSquircleRow(
-                fcmCard, context, R.drawable.msg_notifications,
+                fcmSection, context, R.drawable.msg_notifications,
                 0xFF16A34A, 0xFF15803D,
                 "Telegram FCM Server Status",
                 "Checking...",
@@ -180,7 +180,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         );
 
         addSquircleRow(
-                fcmCard, context, R.drawable.msg_notifications,
+                fcmSection, context, R.drawable.msg_notifications,
                 0xFF06B6D4, 0xFF0E7490,
                 "App Package ID",
                 context.getPackageName(),
@@ -189,7 +189,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         );
 
         fcmStatusValue = addSquircleRow(
-                fcmCard, context, R.drawable.msg_notifications,
+                fcmSection, context, R.drawable.msg_notifications,
                 0xFFEC4899, 0xFFBE185D,
                 "Firebase FCM Token",
                 "Checking...",
@@ -208,7 +208,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         );
 
         lastFcmValue = addSquircleRow(
-                fcmCard, context, R.drawable.msg_notifications,
+                fcmSection, context, R.drawable.msg_notifications,
                 0xFF6366F1, 0xFF4338CA,
                 "Last Custom FCM Alert",
                 "None",
@@ -217,7 +217,7 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         );
 
         telemetryValue = addSquircleRow(
-                fcmCard, context, R.drawable.msg_calls,
+                fcmSection, context, R.drawable.msg_calls,
                 0xFF10B981, 0xFF047857,
                 "Reconnect & Pulse Telemetry",
                 "--",
@@ -230,11 +230,8 @@ public class KeepAliveSettingsActivity extends BaseFragment {
                 }
         );
 
-        root.addView(fcmCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
-
-        TextInfoPrivacyCell footer = new TextInfoPrivacyCell(context);
-        footer.setText("Tap 'Telegram FCM Server Status' after linking your Firebase Service Account JSON on my.telegram.org to immediately register this device for zero-ping FCM push notifications.");
-        root.addView(footer, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        root.addView(fcmSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addInfo(root, context, "Tap 'Telegram FCM Server Status' after linking your Firebase Service Account JSON on my.telegram.org to verify instant zero-ping FCM push registration.");
 
         refreshStatus(context);
         fragmentView = scrollView;
@@ -249,48 +246,46 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         }
     }
 
-    private LinearLayout buildHeroCard(Context context) {
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(18), AndroidUtilities.dp(18), AndroidUtilities.dp(18));
+    private LinearLayout buildVisualHeader(Context context) {
+        LinearLayout header = createEdgeSection(context);
+        header.setGravity(Gravity.CENTER_HORIZONTAL);
+        header.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(22), AndroidUtilities.dp(24), AndroidUtilities.dp(20));
 
-        GradientDrawable grad = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF0F766E, 0xFF1D4ED8}
+        FrameLayout emblem = new FrameLayout(context);
+        GradientDrawable emblemBg = new GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0xFF2AABEE, 0xFF1D74D2}
         );
-        grad.setCornerRadius(AndroidUtilities.dp(18));
-        card.setBackground(grad);
-
-        LinearLayout topRow = new LinearLayout(context);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
+        emblemBg.setShape(GradientDrawable.OVAL);
+        emblem.setBackground(emblemBg);
+        ImageView iv = new ImageView(context);
+        iv.setImageResource(R.drawable.msg_notifications);
+        iv.setColorFilter(Color.WHITE);
+        emblem.addView(iv, LayoutHelper.createFrame(32, 32, Gravity.CENTER));
+        header.addView(emblem, LayoutHelper.createLinear(66, 66, 0, 0, 0, 12));
 
         TextView title = new TextView(context);
         title.setText("Instant Call & Push Delivery");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18.5f);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18);
         title.setTypeface(AndroidUtilities.bold());
-        title.setTextColor(Color.WHITE);
-        topRow.addView(title, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        title.setGravity(Gravity.CENTER);
+        header.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
 
-        heroStatusPill = new TextView(context);
-        heroStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
-        heroStatusPill.setTypeface(AndroidUtilities.bold());
-        heroStatusPill.setTextColor(Color.WHITE);
-        heroStatusPill.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setCornerRadius(AndroidUtilities.dp(12));
-        pillBg.setColor(0x33FFFFFF);
-        heroStatusPill.setBackground(pillBg);
-        topRow.addView(heroStatusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        headerStatusPill = new TextView(context);
+        headerStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        headerStatusPill.setTypeface(AndroidUtilities.bold());
+        headerStatusPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+        header.addView(headerStatusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
 
-        card.addView(topRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+        headerSubtitleView = new TextView(context);
+        headerSubtitleView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
+        headerSubtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        headerSubtitleView.setGravity(Gravity.CENTER);
+        headerSubtitleView.setLineSpacing(AndroidUtilities.dp(2), 1f);
+        header.addView(headerSubtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        heroMetaView = new TextView(context);
-        heroMetaView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13.5f);
-        heroMetaView.setTextColor(0xE6FFFFFF);
-        card.addView(heroMetaView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        return card;
+        return header;
     }
 
     private void refreshStatus(Context context) {
@@ -303,18 +298,29 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         if (keepAliveSwitch != null) {
             keepAliveSwitch.setChecked(boostEnabled);
         }
-        if (heroStatusPill != null) {
+        if (headerStatusPill != null) {
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setCornerRadius(AndroidUtilities.dp(12));
             if (boostEnabled) {
-                heroStatusPill.setText("24/7 BOOST ACTIVE");
+                headerStatusPill.setText("● 24/7 Boost Mode Active");
+                headerStatusPill.setTextColor(0xFF0F766E);
+                pillBg.setColor(0x1F14B8A6);
             } else if (tgRegistered) {
-                heroStatusPill.setText("FCM PUSH ACTIVE");
+                headerStatusPill.setText("● FCM Push Active (Zero Ping)");
+                headerStatusPill.setTextColor(0xFF15803D);
+                pillBg.setColor(0x1F22C55E);
             } else {
-                heroStatusPill.setText("FCM SETUP PENDING");
+                headerStatusPill.setText("FCM Setup Pending");
+                headerStatusPill.setTextColor(0xFFC2410C);
+                pillBg.setColor(0x1FF97316);
             }
+            headerStatusPill.setBackground(pillBg);
         }
-        if (heroMetaView != null) {
-            String batteryLine = unrestricted ? "Battery Unrestricted" : "Battery Restricted (Recommended for Doze)";
-            heroMetaView.setText(DevicePowerHelper.getDeviceBrandLabel() + " · " + batteryLine);
+        if (headerSubtitleView != null) {
+            String batteryLine = unrestricted
+                    ? "Battery Unrestricted ✓ (Doze Ready)"
+                    : "Allow Battery 'No Restrictions' below for instant lock-screen calls";
+            headerSubtitleView.setText(DevicePowerHelper.getDeviceBrandLabel() + "\n" + batteryLine);
         }
         if (batteryStatusValue != null) {
             batteryStatusValue.setText(unrestricted ? "Unrestricted ✓" : "Restricted !");
@@ -380,19 +386,31 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         }
     }
 
-    private static LinearLayout createCard(Context context) {
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(AndroidUtilities.dp(16));
-        bg.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        card.setBackground(bg);
-        card.setClipToOutline(true);
-        return card;
+    private static LinearLayout createEdgeSection(Context context) {
+        LinearLayout section = new LinearLayout(context);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        return section;
+    }
+
+    private static void addShadowSection(LinearLayout root, Context context) {
+        ShadowSectionCell shadow = new ShadowSectionCell(context);
+        shadow.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+        root.addView(shadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    private static void addInfo(LinearLayout root, Context context, String text) {
+        TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
+        info.setText(text);
+        Drawable d = Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+        if (d != null) {
+            info.setBackground(d);
+        }
+        root.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
     private TextView addSquircleRow(
-            LinearLayout card,
+            LinearLayout section,
             Context context,
             int iconRes,
             int topColor,
@@ -404,12 +422,8 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         LinearLayout row = new LinearLayout(context);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(Theme.getColor(Theme.key_listSelector)),
-                null,
-                null
-        ));
-        row.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(11), AndroidUtilities.dp(16), AndroidUtilities.dp(11));
+        row.setBackground(Theme.getSelectorDrawable(true));
+        row.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(11), AndroidUtilities.dp(18), AndroidUtilities.dp(11));
 
         FrameLayout badge = new FrameLayout(context);
         GradientDrawable sq = new GradientDrawable(
@@ -441,14 +455,14 @@ public class KeepAliveSettingsActivity extends BaseFragment {
         row.addView(value, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         row.setOnClickListener(v -> onClick.run());
-        card.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        section.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (dividerAfter) {
             View div = new View(context);
             div.setBackgroundColor(Theme.getColor(Theme.key_divider));
             LinearLayout.LayoutParams lp = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1);
-            lp.leftMargin = AndroidUtilities.dp(62);
-            card.addView(div, lp);
+            lp.leftMargin = AndroidUtilities.dp(64);
+            section.addView(div, lp);
         }
         return value;
     }

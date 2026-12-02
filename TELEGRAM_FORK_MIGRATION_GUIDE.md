@@ -51,6 +51,7 @@ Copy the entire folder below as-is into the new Telegram fork at `TMessagesProj/
 | `AiCallHistoryStore.java` | Local offline JSON store (`ai_call_history/<serialId>.json`) storing metadata, transcript, summary, and WAV paths |
 | `PostCallSummaryGenerator.java` | Generates Bengali text + Bengali `.wav` voice summary, updates `CallerProfileStore` History Data + auto-merges Caller Data via `gemini-2.5-flash`, persists offline retry queue (`ai_pending_summaries/`), and retries automatically when online |
 | `SavedMessagesUploader.java` | Uploads Call Recording `.wav`, Bengali Voice Summary `.wav` (as direct `TLRPC.TL_document` via `FileLoader.MEDIA_DIR_AUDIO` to bypass `isInternalUri`), Text Summary, and chunked transcript to Saved Messages (`#nc-call-r`) |
+| `SavedMessagesSyncManager.java` | Syncs `#nc-call-r` summaries, transcripts, and on-demand cloud `.wav` call/voice recordings from Telegram Saved Messages onto new devices |
 
 ### D. Native Telegram UI Screens (`org.telegram.custom.aicall`)
 | File | Responsibility |

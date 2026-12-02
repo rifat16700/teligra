@@ -35,33 +35,50 @@ import org.telegram.ui.ActionBar.AlertDialog;
 import org.telegram.ui.ActionBar.BaseFragment;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
 import org.telegram.ui.Cells.TextCheckCell;
 import org.telegram.ui.Cells.TextInfoPrivacyCell;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.EditTextBoldCursor;
 import org.telegram.ui.Components.LayoutHelper;
-import org.telegram.ui.Components.SeekBarView;
+import org.telegram.ui.Components.SlideChooseView;
 import org.telegram.ui.Components.voip.VoIPHelper;
 
 import java.util.ArrayList;
 
 /**
- * Aesthetic, cool Telegram-native Settings UI for AI Voice & Video Auto-Answer Calls.
- * Features a gradient AI Hero Card, 1-tap use-case profile chips, Telegram-style
- * colorful squircle icon rows, full 30 studio voice & emotion customization, and BYOK Gemini Live setup.
+ * Max-level Telegram-native Settings UI modeled after Telegram's Chat Settings (ThemeActivity)
+ * & Chat Folders (FiltersSetupActivity):
+ * - Top LIVE Interactive Call & Live-Translate Preview with clickable 🌐 Original toggle
+ * - Official Telegram SlideChooseView for Ring Delay
+ * - Edge-to-edge white sections separated by Telegram ShadowSectionCell dividers & info footers
+ * - Gemini 3.5 Live Transcribe & Live Translate language selector
  */
 public class AiCallSettingsActivity extends BaseFragment {
 
     private static final int REQUEST_CODE_RECORD_AUDIO = 9002;
+    private static final int[] RING_DELAY_STEPS = { 0, 5, 10, 15, 30, 60 };
+    private static final String[] RING_DELAY_LABELS = { "0s", "5s", "10s", "15s", "30s", "60s" };
 
-    private TextView heroStatusPill;
-    private TextView heroMetaChips;
-    private LinearLayout pendingSuggestionCard;
+    // Live Preview Views
+    private TextView previewStatusPill;
+    private TextView previewVideoBadge;
+    private TextView previewCallerHeader;
+    private TextView previewCallerText;
+    private LinearLayout previewTranslatePill;
+    private TextView previewTranslateBtnLabel;
+    private TextView previewAiHeader;
+    private TextView previewAiText;
+    private boolean previewShowOriginal = false;
+
+    private LinearLayout pendingSuggestionSection;
     private TextView pendingSuggestionTextView;
     private LinearLayout busyChipsRow;
     private TextCheckCell autoAnswerCheckCell;
     private TextView callFilterValueView;
-    private TextView delayValueView;
+    private SlideChooseView delaySlideView;
+    private TextView delayCaptionView;
+    private TextView transcriptLangValueView;
     private LinearLayout profileChipsRow;
     private TextView modeInstructionValueView;
     private TextView voiceValueView;
@@ -99,38 +116,38 @@ public class AiCallSettingsActivity extends BaseFragment {
 
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(12), AndroidUtilities.dp(24));
         scrollView.addView(root, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // --- Hero Gradient Banner Card ---
-        root.addView(buildHeroCard(context, config),
-                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        // --- 1. LIVE Interactive Call & Translation Preview (Chat Settings style) ---
+        root.addView(buildLivePreviewBox(context, config),
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        // --- Pending Owner Update Card (shown when AI learns a new rule from Owner's calls) ---
-        pendingSuggestionCard = buildPendingSuggestionCard(context, config);
-        root.addView(pendingSuggestionCard,
-                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
+        // --- Pending Owner Update Suggestion ---
+        pendingSuggestionSection = buildPendingSuggestionSection(context, config);
+        root.addView(pendingSuggestionSection,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         refreshPendingSuggestionCard(config);
 
-        // --- Quick Busy Timer Card (1-Tap Temporary Auto-Answer) ---
-        LinearLayout busyCard = createCard(context);
-        root.addView(busyCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
-        addHeader(busyCard, context, "Quick Busy Mode (Auto-Expires)");
+        // --- 2. Quick Busy Status (1-Tap) ---
+        LinearLayout busySection = createEdgeSection(context);
+        root.addView(busySection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(busySection, context, "Quick Busy Status (Auto-Expires)");
         HorizontalScrollView busyScroll = new HorizontalScrollView(context);
         busyScroll.setHorizontalScrollBarEnabled(false);
-        busyScroll.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+        busyScroll.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(2), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
         busyChipsRow = new LinearLayout(context);
         busyChipsRow.setOrientation(LinearLayout.HORIZONTAL);
         busyScroll.addView(busyChipsRow);
-        busyCard.addView(busyScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        busySection.addView(busyScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         rebuildBusyChips(context, config);
 
-        // --- Card 1: Auto-Answer & Use-Case Profile Chips ---
-        LinearLayout generalCard = createCard(context);
-        root.addView(generalCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(root, context);
 
-        addHeader(generalCard, context, "Activation & Call Filter");
+        // --- 3. Activation, Call Filter & Telegram SlideChooseView Ring Delay ---
+        LinearLayout generalSection = createEdgeSection(context);
+        root.addView(generalSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(generalSection, context, "Activation & Ring Delay");
 
         autoAnswerCheckCell = new TextCheckCell(context);
         autoAnswerCheckCell.setTextAndCheck("AI Auto-Answer Calls", config.isAutoAnswerEnabled(), true);
@@ -141,94 +158,100 @@ public class AiCallSettingsActivity extends BaseFragment {
             }
             config.setAutoAnswerEnabled(next);
             autoAnswerCheckCell.setChecked(next);
-            refreshHeroCard(config);
+            refreshLivePreview(config);
         });
-        generalCard.addView(autoAnswerCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        generalSection.addView(autoAnswerCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        callFilterValueView = addSquircleRow(generalCard, context, R.drawable.msg_info, 0xFF0EA5E9, 0xFF0369A1,
+        callFilterValueView = addSquircleRow(generalSection, context, R.drawable.msg_info, 0xFF0EA5E9, 0xFF0369A1,
                 "Who Can Trigger Auto-Answer", formatFilterBadge(config), true,
                 () -> showCallFilterDialog(context, config));
 
-        LinearLayout delayRow = new LinearLayout(context);
-        delayRow.setOrientation(LinearLayout.VERTICAL);
-        delayRow.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(10));
-        generalCard.addView(delayRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        LinearLayout delayWrap = new LinearLayout(context);
+        delayWrap.setOrientation(LinearLayout.VERTICAL);
+        delayWrap.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20),
+                AndroidUtilities.dp(4));
 
-        LinearLayout delayLabelRow = new LinearLayout(context);
-        delayLabelRow.setOrientation(LinearLayout.HORIZONTAL);
-        delayRow.addView(delayLabelRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
+        LinearLayout delayTop = new LinearLayout(context);
+        delayTop.setOrientation(LinearLayout.HORIZONTAL);
         TextView delayTitle = new TextView(context);
         delayTitle.setText("Ring Wait Before AI Answers");
         delayTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
         delayTitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-        delayLabelRow.addView(delayTitle, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        delayTop.addView(delayTitle, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
 
-        delayValueView = new TextView(context);
-        delayValueView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
-        delayValueView.setTypeface(AndroidUtilities.bold());
-        delayValueView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
-        delayLabelRow.addView(delayValueView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
-        updateDelayLabel(config.getRingDelaySeconds());
+        delayCaptionView = new TextView(context);
+        delayCaptionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
+        delayCaptionView.setTypeface(AndroidUtilities.bold());
+        delayCaptionView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
+        delayTop.addView(delayCaptionView, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        delayWrap.addView(delayTop, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
 
-        SeekBarView delaySeekBar = new SeekBarView(context);
-        delaySeekBar.setReportChanges(true);
-        delaySeekBar.setProgress(config.getRingDelaySeconds() / (float) AiCallConfig.MAX_RING_DELAY_SECONDS);
-        delaySeekBar.setDelegate(new SeekBarView.SeekBarViewDelegate() {
-            @Override
-            public void onSeekBarDrag(boolean stop, float progress) {
-                int sec = AiCallConfig.clampRingDelay(Math.round(progress * AiCallConfig.MAX_RING_DELAY_SECONDS));
+        delaySlideView = new SlideChooseView(context);
+        delaySlideView.setOptions(nearestDelayIndex(config.getRingDelaySeconds()), RING_DELAY_LABELS);
+        delaySlideView.setCallback(index -> {
+            if (index >= 0 && index < RING_DELAY_STEPS.length) {
+                int sec = RING_DELAY_STEPS[index];
+                config.setRingDelaySeconds(sec);
                 updateDelayLabel(sec);
-                if (stop) {
-                    config.setRingDelaySeconds(sec);
-                    refreshHeroCard(config);
-                }
+                refreshLivePreview(config);
             }
         });
-        delayRow.addView(delaySeekBar, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 36, 0, 6, 0, 0));
+        delayWrap.addView(delaySlideView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 44));
+        updateDelayLabel(config.getRingDelaySeconds());
+        generalSection.addView(delayWrap, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        addInsetDivider(generalCard, context);
+        addInfo(root, context, "Slide to set how long the phone rings normally before AI picks up. 0s answers immediately.");
+
+        // --- 4. Live Transcribe & Live Translation (Gemini 3.5) ---
+        LinearLayout translateSection = createEdgeSection(context);
+        root.addView(translateSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(translateSection, context, "Live Transcribe & Translation (Gemini 3.5)");
+
+        transcriptLangValueView = addSquircleRow(translateSection, context, R.drawable.msg_translate, 0xFF2AABEE, 0xFF1D74D2,
+                "Caller Speech Language", config.getTranscriptLanguageLabel(), false,
+                () -> showTranscriptLanguageDialog(context, config));
+
+        addInfo(root, context,
+                "No matter what language the caller speaks, Gemini 3.5 Live Translate converts it live into your chosen language. Tap 🌐 Original inside the live chat preview above or during a call to see their exact words.");
+
+        // --- 5. Mode Profile, Voice, Emotion & Video Avatar ---
+        LinearLayout personaSection = createEdgeSection(context);
+        root.addView(personaSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(personaSection, context, "AI Persona, Voice & Video Avatar");
 
         TextView chipsLabel = new TextView(context);
-        chipsLabel.setText("1-Tap Preset Vibe");
+        chipsLabel.setText("1-Tap Mode Preset");
         chipsLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         chipsLabel.setTypeface(AndroidUtilities.bold());
         chipsLabel.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
-        chipsLabel.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(10), AndroidUtilities.dp(20), AndroidUtilities.dp(6));
-        generalCard.addView(chipsLabel);
+        chipsLabel.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(4), AndroidUtilities.dp(20), AndroidUtilities.dp(6));
+        personaSection.addView(chipsLabel);
 
         HorizontalScrollView chipsScroll = new HorizontalScrollView(context);
         chipsScroll.setHorizontalScrollBarEnabled(false);
-        chipsScroll.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+        chipsScroll.setPadding(AndroidUtilities.dp(16), 0, AndroidUtilities.dp(16), AndroidUtilities.dp(12));
         profileChipsRow = new LinearLayout(context);
         profileChipsRow.setOrientation(LinearLayout.HORIZONTAL);
         chipsScroll.addView(profileChipsRow);
-        generalCard.addView(chipsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        personaSection.addView(chipsScroll, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         rebuildProfileChips(context, config);
 
-        addInsetDivider(generalCard, context);
+        addInsetDivider(personaSection, context);
 
-        modeInstructionValueView = addSquircleRow(generalCard, context, R.drawable.msg_edit, 0xFF6366F1, 0xFF4338CA,
-                "Mode / Custom Instruction", formatModeInstructionBadge(config), false,
+        modeInstructionValueView = addSquircleRow(personaSection, context, R.drawable.msg_edit, 0xFF6366F1, 0xFF4338CA,
+                "Mode / Custom Instruction", formatModeInstructionBadge(config), true,
                 () -> showProfileInstructionDialog(context, config));
 
-        addInfo(root, context, "Each mode has its own customizable instruction. Pick Custom Profile or tap Mode Instruction to make the AI reply any way you want.");
-
-        // --- Card 2: Voice, Emotion, Video Avatar & Owner Knowledge ---
-        LinearLayout personaCard = createCard(context);
-        root.addView(personaCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        addHeader(personaCard, context, "Persona, Voice & Video Avatar");
-
-        voiceValueView = addSquircleRow(personaCard, context, R.drawable.msg_voicechat, 0xFF38BDF8, 0xFF0284C7,
-                "Studio Voice", config.getVoiceDisplayLabel(config.getVoiceName()), true,
+        voiceValueView = addSquircleRow(personaSection, context, R.drawable.msg_voicechat, 0xFF38BDF8, 0xFF0284C7,
+                "Studio Voice (Tap ▶ Preview)", config.getVoiceDisplayLabel(config.getVoiceName()), true,
                 () -> showVoiceDialog(context, config));
 
-        emotionValueView = addSquircleRow(personaCard, context, R.drawable.msg_callback, 0xFFA855F7, 0xFF7C3AED,
+        emotionValueView = addSquircleRow(personaSection, context, R.drawable.msg_callback, 0xFFA855F7, 0xFF7C3AED,
                 "Emotion & Speaking Style", config.getEmotionLabel(), true,
                 () -> showEmotionDialog(context, config));
 
-        ownerDataValueView = addSquircleRow(personaCard, context, R.drawable.msg_edit, 0xFF10B981, 0xFF059669,
+        ownerDataValueView = addSquircleRow(personaSection, context, R.drawable.msg_edit, 0xFF10B981, 0xFF059669,
                 "Owner Data & Rules", formatOwnerDataBadge(config.getOwnerData()), true,
                 () -> showOwnerDataDialog(context, config));
 
@@ -241,45 +264,49 @@ public class AiCallSettingsActivity extends BaseFragment {
             boolean next = !config.isAiVideoAvatarEnabled();
             config.setAiVideoAvatarEnabled(next);
             videoAvatarCheckCell.setChecked(next);
+            refreshLivePreview(config);
         });
-        personaCard.addView(videoAvatarCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        personaSection.addView(videoAvatarCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        addInfo(root, context, "In AI video calls, your real camera stays off—callers see an animated female cartoon avatar while AI answers questions about their video.");
+        addInfo(root, context,
+                "In AI video calls, your real camera stays off—callers see an animated female cartoon avatar while AI answers questions about their video.");
 
-        // --- Card 3: Gemini Live Engine (BYOK) ---
-        LinearLayout engineCard = createCard(context);
-        root.addView(engineCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        // --- 6. Gemini Live Engine (BYOK) ---
+        LinearLayout engineSection = createEdgeSection(context);
+        root.addView(engineSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(engineSection, context, "Gemini Live Connection (BYOK)");
 
-        addHeader(engineCard, context, "Gemini Live Connection (BYOK)");
-
-        apiKeyValueView = addSquircleRow(engineCard, context, R.drawable.msg_info, 0xFFF59E0B, 0xFFD97706,
+        apiKeyValueView = addSquircleRow(engineSection, context, R.drawable.msg_info, 0xFFF59E0B, 0xFFD97706,
                 "Google AI Studio Key", config.getApiKey().isEmpty() ? "Tap to add key" : "Saved locally", true,
                 () -> showApiKeyDialog(context, config));
 
-        modelValueView = addSquircleRow(engineCard, context, R.drawable.call, 0xFF6366F1, 0xFF4338CA,
+        modelValueView = addSquircleRow(engineSection, context, R.drawable.call, 0xFF6366F1, 0xFF4338CA,
                 "Live AI Model", config.getPresetLabelForModel(config.getModelId()), true,
                 () -> showModelDialog(context, config));
 
         dualModelCheckCell = new TextCheckCell(context);
-        dualModelCheckCell.setTextAndCheck("Fast Live Pipeline (Owner Takeover Sync)", config.isDualModelEnabled(), true);
+        dualModelCheckCell.setTextAndCheck("Fast Live Pipeline (Owner Takeover Sync)", config.isDualModelEnabled(),
+                true);
         dualModelCheckCell.setOnClickListener(v -> {
             boolean next = !config.isDualModelEnabled();
             config.setDualModelEnabled(next);
             dualModelCheckCell.setChecked(next);
         });
-        engineCard.addView(dualModelCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        engineSection.addView(dualModelCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        apiVersionValueView = addSquircleRow(engineCard, context, R.drawable.msg_info, 0xFF06B6D4, 0xFF0E7490,
+        apiVersionValueView = addSquircleRow(engineSection, context, R.drawable.msg_info, 0xFF06B6D4, 0xFF0E7490,
                 "WebSocket API Version", config.getApiVersion(), false,
                 () -> showApiVersionDialog(context, config));
 
-        addInfo(root, context, "Your API key stays strictly on this device. Offline/failed call summaries retry automatically once internet returns.");
+        addInfo(root, context,
+                "Your API key stays strictly on this device. Offline/failed call summaries retry automatically once internet returns.");
 
-        // --- Card 4: Recording, Actions & Archive ---
-        LinearLayout toolsCard = createCard(context);
-        root.addView(toolsCard, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
-
-        addHeader(toolsCard, context, "Recording, Actions & Call Archive");
+        // --- 7. Recording, Actions & Saved Messages Cloud Archive ---
+        LinearLayout toolsSection = createEdgeSection(context);
+        root.addView(toolsSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addHeader(toolsSection, context, "Recording, Actions & Cloud Archive");
 
         autoRecordCheckCell = new TextCheckCell(context);
         autoRecordCheckCell.setTextAndCheck("Auto-Save Audio & Summary", config.isAutoRecordToSavedMessages(), true);
@@ -288,7 +315,8 @@ public class AiCallSettingsActivity extends BaseFragment {
             config.setAutoRecordToSavedMessages(next);
             autoRecordCheckCell.setChecked(next);
         });
-        toolsCard.addView(autoRecordCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        toolsSection.addView(autoRecordCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         anonymousListenCheckCell = new TextCheckCell(context);
         anonymousListenCheckCell.setTextAndCheck("Listen Live by Default", config.isAnonymousListenDefault(), true);
@@ -297,28 +325,33 @@ public class AiCallSettingsActivity extends BaseFragment {
             config.setAnonymousListenDefault(next);
             anonymousListenCheckCell.setChecked(next);
         });
-        toolsCard.addView(anonymousListenCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        toolsSection.addView(anonymousListenCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         backgroundTranscriptCheckCell = new TextCheckCell(context);
-        backgroundTranscriptCheckCell.setTextAndCheck("Handover Context Listener", config.isBackgroundTranscriptEnabled(), true);
+        backgroundTranscriptCheckCell.setTextAndCheck("Handover Context Listener",
+                config.isBackgroundTranscriptEnabled(), true);
         backgroundTranscriptCheckCell.setOnClickListener(v -> {
             boolean next = !config.isBackgroundTranscriptEnabled();
             config.setBackgroundTranscriptEnabled(next);
             backgroundTranscriptCheckCell.setChecked(next);
         });
-        toolsCard.addView(backgroundTranscriptCheckCell, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        toolsSection.addView(backgroundTranscriptCheckCell,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
-        addSquircleRow(toolsCard, context, R.drawable.msg_callback, 0xFF22C55E, 0xFF15803D,
+        addSquircleRow(toolsSection, context, R.drawable.msg_callback, 0xFF22C55E, 0xFF15803D,
                 "Place AI Outgoing Call", "Select Contact", true,
                 () -> showOutgoingGoalDialog(context));
 
         int count = AiCallHistoryStore.loadAllRecords().size();
-        historyValueView = addSquircleRow(toolsCard, context, R.drawable.call, 0xFFEC4899, 0xFFBE185D,
-                "AI Call Archive (Grouped)", count > 0 ? count + " calls" : "Empty", false,
+        historyValueView = addSquircleRow(toolsSection, context, R.drawable.call, 0xFFEC4899, 0xFFBE185D,
+                "AI Call Archive (Saved Messages Sync)", count > 0 ? count + " calls" : "Sync Cloud", false,
                 () -> presentFragment(new AiCallHistoryActivity()));
 
-        addInfo(root, context, "Open any contact's Telegram Profile for Call by AI, Caller Data, and learned History Data.");
+        addInfo(root, context,
+                "Call recordings, transcripts, and Bengali summaries sync with Telegram Saved Messages across new devices. Open any contact's profile for Caller Data & History.");
 
+        refreshLivePreview(config);
         fragmentView = scrollView;
         return fragmentView;
     }
@@ -330,10 +363,13 @@ public class AiCallSettingsActivity extends BaseFragment {
         AiCallConfig config = AiCallConfig.getInstance();
         if (historyValueView != null) {
             int count = AiCallHistoryStore.loadAllRecords().size();
-            historyValueView.setText(count > 0 ? count + " calls" : "Empty");
+            historyValueView.setText(count > 0 ? count + " calls" : "Sync Cloud");
         }
         if (callFilterValueView != null) {
             callFilterValueView.setText(formatFilterBadge(config));
+        }
+        if (transcriptLangValueView != null) {
+            transcriptLangValueView.setText(config.getTranscriptLanguageLabel());
         }
         if (ownerDataValueView != null) {
             ownerDataValueView.setText(formatOwnerDataBadge(config.getOwnerData()));
@@ -341,110 +377,233 @@ public class AiCallSettingsActivity extends BaseFragment {
         if (modeInstructionValueView != null) {
             modeInstructionValueView.setText(formatModeInstructionBadge(config));
         }
+        if (delaySlideView != null) {
+            delaySlideView.setOptions(nearestDelayIndex(config.getRingDelaySeconds()), RING_DELAY_LABELS);
+        }
+        updateDelayLabel(config.getRingDelaySeconds());
         if (getContext() != null) {
             rebuildBusyChips(getContext(), config);
         }
         refreshPendingSuggestionCard(config);
-        refreshHeroCard(config);
+        refreshLivePreview(config);
     }
 
-    private LinearLayout buildHeroCard(Context context, AiCallConfig config) {
-        LinearLayout hero = new LinearLayout(context);
-        hero.setOrientation(LinearLayout.VERTICAL);
-        hero.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(18), AndroidUtilities.dp(18), AndroidUtilities.dp(18));
-        GradientDrawable grad = new GradientDrawable(
+    // ---- LIVE Interactive Preview (Telegram Chat Settings Wallpaper Style) ----
+
+    private LinearLayout buildLivePreviewBox(final Context context, final AiCallConfig config) {
+        LinearLayout box = new LinearLayout(context);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(14), AndroidUtilities.dp(16));
+        GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF1D4ED8, 0xFF4338CA, 0xFF6D28D9});
-        grad.setCornerRadius(AndroidUtilities.dp(18));
-        hero.setBackground(grad);
+                new int[]{0xFF0F172A, 0xFF172554, 0xFF0F2942}
+        );
+        box.setBackground(bg);
 
-        LinearLayout topRow = new LinearLayout(context);
-        topRow.setOrientation(LinearLayout.HORIZONTAL);
-        topRow.setGravity(Gravity.CENTER_VERTICAL);
-        hero.addView(topRow);
+        // Top live status strip
+        LinearLayout topStrip = new LinearLayout(context);
+        topStrip.setOrientation(LinearLayout.HORIZONTAL);
+        topStrip.setGravity(Gravity.CENTER_VERTICAL);
 
-        FrameLayout emblem = new FrameLayout(context);
-        GradientDrawable emblemBg = new GradientDrawable();
-        emblemBg.setShape(GradientDrawable.OVAL);
-        emblemBg.setColor(0x2EFFFFFF);
-        emblem.setBackground(emblemBg);
-        ImageView icon = new ImageView(context);
-        icon.setImageResource(R.drawable.msg_voicechat);
-        icon.setColorFilter(Color.WHITE);
-        emblem.addView(icon, LayoutHelper.createFrame(26, 26, Gravity.CENTER));
-        topRow.addView(emblem, LayoutHelper.createLinear(48, 48, 0, 0, 14, 0));
+        previewStatusPill = new TextView(context);
+        previewStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        previewStatusPill.setTypeface(AndroidUtilities.bold());
+        previewStatusPill.setTextColor(Color.WHITE);
+        previewStatusPill.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        GradientDrawable p1Bg = new GradientDrawable();
+        p1Bg.setCornerRadius(AndroidUtilities.dp(12));
+        p1Bg.setColor(0x33FFFFFF);
+        previewStatusPill.setBackground(p1Bg);
+        topStrip.addView(previewStatusPill, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
 
-        LinearLayout titleCol = new LinearLayout(context);
-        titleCol.setOrientation(LinearLayout.VERTICAL);
-        topRow.addView(titleCol, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f));
+        previewVideoBadge = new TextView(context);
+        previewVideoBadge.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        previewVideoBadge.setTypeface(AndroidUtilities.bold());
+        previewVideoBadge.setTextColor(0xFFBAE6FD);
+        previewVideoBadge.setPadding(AndroidUtilities.dp(10), AndroidUtilities.dp(4), AndroidUtilities.dp(10), AndroidUtilities.dp(4));
+        GradientDrawable p2Bg = new GradientDrawable();
+        p2Bg.setCornerRadius(AndroidUtilities.dp(12));
+        p2Bg.setColor(0x2838BDF8);
+        previewVideoBadge.setBackground(p2Bg);
+        topStrip.addView(previewVideoBadge, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
-        TextView title = new TextView(context);
-        title.setText("AI Voice & Video Assistant");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17.5f);
-        title.setTypeface(AndroidUtilities.bold());
-        title.setTextColor(Color.WHITE);
-        titleCol.addView(title);
+        box.addView(topStrip, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 12));
 
-        heroStatusPill = new TextView(context);
-        heroStatusPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        heroStatusPill.setTextColor(0xFFE0E7FF);
-        titleCol.addView(heroStatusPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
+        // Incoming Caller Bubble (Left) with Interactive 🌐 Original toggle
+        LinearLayout callerRow = new LinearLayout(context);
+        callerRow.setGravity(Gravity.START);
+        LinearLayout callerBubble = new LinearLayout(context);
+        callerBubble.setOrientation(LinearLayout.VERTICAL);
+        callerBubble.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        GradientDrawable cBg = new GradientDrawable();
+        cBg.setColor(0xFF1E293B);
+        cBg.setCornerRadii(new float[]{
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(4), AndroidUtilities.dp(4)
+        });
+        callerBubble.setBackground(cBg);
 
-        heroMetaChips = new TextView(context);
-        heroMetaChips.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12.5f);
-        heroMetaChips.setTextColor(Color.WHITE);
-        heroMetaChips.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(7), AndroidUtilities.dp(12), AndroidUtilities.dp(7));
-        GradientDrawable chipBg = new GradientDrawable();
-        chipBg.setCornerRadius(AndroidUtilities.dp(10));
-        chipBg.setColor(0x24FFFFFF);
-        heroMetaChips.setBackground(chipBg);
-        hero.addView(heroMetaChips, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 14, 0, 0));
+        previewCallerHeader = new TextView(context);
+        previewCallerHeader.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        previewCallerHeader.setTypeface(AndroidUtilities.bold());
+        previewCallerHeader.setTextColor(0xFF60A5FA);
+        callerBubble.addView(previewCallerHeader, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
 
-        refreshHeroCard(config);
-        return hero;
+        previewCallerText = new TextView(context);
+        previewCallerText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        previewCallerText.setTextColor(Color.WHITE);
+        previewCallerText.setMaxWidth(AndroidUtilities.dp(260));
+        callerBubble.addView(previewCallerText);
+
+        previewTranslatePill = new LinearLayout(context);
+        previewTranslatePill.setOrientation(LinearLayout.HORIZONTAL);
+        previewTranslatePill.setGravity(Gravity.CENTER_VERTICAL);
+        previewTranslatePill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(9), AndroidUtilities.dp(3));
+        GradientDrawable trBg = new GradientDrawable();
+        trBg.setCornerRadius(AndroidUtilities.dp(10));
+        trBg.setColor(0x2860A5FA);
+        previewTranslatePill.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), trBg, trBg));
+
+        ImageView trIc = new ImageView(context);
+        trIc.setImageResource(R.drawable.msg_translate);
+        trIc.setColorFilter(0xFF60A5FA);
+        previewTranslatePill.addView(trIc, LayoutHelper.createLinear(13, 13, 0, 0, 5, 0));
+
+        previewTranslateBtnLabel = new TextView(context);
+        previewTranslateBtnLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        previewTranslateBtnLabel.setTypeface(AndroidUtilities.bold());
+        previewTranslateBtnLabel.setTextColor(0xFF60A5FA);
+        previewTranslatePill.addView(previewTranslateBtnLabel);
+
+        previewTranslatePill.setOnClickListener(v -> {
+            previewShowOriginal = !previewShowOriginal;
+            refreshLivePreview(AiCallConfig.getInstance());
+        });
+        callerBubble.addView(previewTranslatePill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 5, 0, 0));
+
+        callerRow.addView(callerBubble, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        box.addView(callerRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        // Outgoing AI Assistant Bubble (Right)
+        LinearLayout aiRow = new LinearLayout(context);
+        aiRow.setGravity(Gravity.END);
+        LinearLayout aiBubble = new LinearLayout(context);
+        aiBubble.setOrientation(LinearLayout.VERTICAL);
+        aiBubble.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(8), AndroidUtilities.dp(12), AndroidUtilities.dp(8));
+        GradientDrawable aBg = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFF2B5278, 0xFF346796}
+        );
+        aBg.setCornerRadii(new float[]{
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(4), AndroidUtilities.dp(4),
+                AndroidUtilities.dp(16), AndroidUtilities.dp(16)
+        });
+        aiBubble.setBackground(aBg);
+
+        previewAiHeader = new TextView(context);
+        previewAiHeader.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+        previewAiHeader.setTypeface(AndroidUtilities.bold());
+        previewAiHeader.setTextColor(0xFFBAE6FD);
+        aiBubble.addView(previewAiHeader, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
+
+        previewAiText = new TextView(context);
+        previewAiText.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        previewAiText.setTextColor(Color.WHITE);
+        previewAiText.setMaxWidth(AndroidUtilities.dp(275));
+        aiBubble.addView(previewAiText);
+
+        aiRow.addView(aiBubble, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+        box.addView(aiRow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        return box;
     }
 
-    private void refreshHeroCard(AiCallConfig config) {
-        if (heroStatusPill == null || heroMetaChips == null) return;
-        String status;
+    private void refreshLivePreview(AiCallConfig config) {
+        if (previewStatusPill == null || config == null) {
+            return;
+        }
         if (config.isBusyModeActive()) {
-            status = "Busy Mode (" + config.getBusyRemainingMinutes() + "m left) · " + config.getCallFilterLabel();
+            previewStatusPill.setText("● Busy " + config.getBusyRemainingMinutes() + "m · " + config.getCallFilterLabel());
         } else if (config.isAutoAnswerEnabled()) {
-            status = "Auto-Answer ON (" + config.getRingDelaySeconds() + "s) · " + config.getCallFilterLabel();
+            previewStatusPill.setText("● Auto-Answer · " + config.getRingDelaySeconds() + "s · " + config.getCallFilterLabel());
         } else {
-            status = "Standby · 1-tap \"Answer with AI\" ready on ringing calls";
+            previewStatusPill.setText("Standby · \"Answer with AI\" on ring screen");
         }
-        heroStatusPill.setText(status);
+        previewVideoBadge.setText(config.isAiVideoAvatarEnabled() ? "👧 Cartoon Video" : "🎙 Voice Call");
+
+        String lang = config.getTranscriptLanguageCode();
+        boolean translateEnabled = !"auto".equalsIgnoreCase(lang);
+        previewCallerHeader.setText(translateEnabled
+                ? ("Caller · Translated to " + lang.toUpperCase())
+                : "Caller · Original Speech");
+
+        String origSample = "\"Hello, is the owner available right now?\"";
+        String translatedSample;
+        if ("bn".equalsIgnoreCase(lang)) {
+            translatedSample = "\"হ্যালো, উনি কি এখন ফ্রি আছেন?\"";
+        } else if ("hi".equalsIgnoreCase(lang)) {
+            translatedSample = "\"नमस्ते, क्या वे अभी बात कर सकते हैं?\"";
+        } else if ("ar".equalsIgnoreCase(lang)) {
+            translatedSample = "\"مرحباً، هل هو متاح للتحدث الآن؟\"";
+        } else if ("ur".equalsIgnoreCase(lang)) {
+            translatedSample = "\"ہیلو، کیا وہ ابھی بات کر سکتے ہیں؟\"";
+        } else if ("es".equalsIgnoreCase(lang)) {
+            translatedSample = "\"Hola, ¿está disponible en este momento?\"";
+        } else if ("fr".equalsIgnoreCase(lang)) {
+            translatedSample = "\"Bonjour, est-il disponible maintenant ?\"";
+        } else {
+            translatedSample = origSample;
+        }
+
+        boolean showOrigButton = translateEnabled && !"en".equalsIgnoreCase(lang);
+        previewTranslatePill.setVisibility(showOrigButton ? View.VISIBLE : View.GONE);
+        if (showOrigButton && previewShowOriginal) {
+            previewCallerText.setText(origSample);
+            previewTranslateBtnLabel.setText("Show Translated (" + lang + ")");
+        } else {
+            previewCallerText.setText(translateEnabled ? translatedSample : origSample);
+            previewTranslateBtnLabel.setText("Original (en)");
+        }
+
+        previewAiHeader.setText("AI · " + config.getVoiceName() + " · " + config.getProfileLabel());
         String live = config.getActiveLiveOwnerStatus();
-        String meta = "Voice: " + config.getVoiceName()
-                + "  •  Style: " + config.getProfileLabel()
-                + "  •  Model: " + config.getModelId();
         if (!live.isEmpty()) {
-            meta = meta + "\nLive Status: " + live;
+            previewAiText.setText("\"আসসালামু আলাইকুম! " + live + "\"");
+        } else if ("business".equals(config.getProfileId())) {
+            previewAiText.setText("\"আসসালামু আলাইকুম, আমি ওনার অ্যাসিস্ট্যান্ট বলছি। কী বিষয়ে সাহায্য করতে পারি?\"");
+        } else if ("busy".equals(config.getProfileId())) {
+            previewAiText.setText("\"আসসালামু আলাইকুম, উনি এখন ব্যস্ত আছেন। জরুরি কোনো মেসেজ থাকলে আমাকে বলুন।\"");
+        } else {
+            previewAiText.setText("\"আসসালামু আলাইকুম! উনি এখন ফ্রি নেই, আমি কি আপনার মেসেজটা পৌঁছে দেবো?\"");
         }
-        heroMetaChips.setText(meta);
     }
 
-    private LinearLayout buildPendingSuggestionCard(final Context context, final AiCallConfig config) {
-        LinearLayout card = createCard(context);
-        card.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16), AndroidUtilities.dp(14));
+    private LinearLayout buildPendingSuggestionSection(final Context context, final AiCallConfig config) {
+        LinearLayout wrap = createEdgeSection(context);
+        wrap.setPadding(AndroidUtilities.dp(16), AndroidUtilities.dp(14), AndroidUtilities.dp(16),
+                AndroidUtilities.dp(14));
 
         TextView title = new TextView(context);
         title.setText("New Owner Update Learned From Your Call");
         title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14.5f);
         title.setTypeface(AndroidUtilities.bold());
         title.setTextColor(0xFF10B981);
-        card.addView(title);
+        wrap.addView(title);
 
         pendingSuggestionTextView = new TextView(context);
         pendingSuggestionTextView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
         pendingSuggestionTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
         pendingSuggestionTextView.setLineSpacing(AndroidUtilities.dp(3), 1f);
-        card.addView(pendingSuggestionTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
+        wrap.addView(pendingSuggestionTextView,
+                LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 6, 0, 10));
 
         LinearLayout btnRow = new LinearLayout(context);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        card.addView(btnRow);
+        wrap.addView(btnRow);
 
         TextView approveBtn = createActionChip(context, "Approve & Add", 0xFF10B981, Color.WHITE);
         approveBtn.setOnClickListener(v -> {
@@ -457,28 +616,31 @@ public class AiCallSettingsActivity extends BaseFragment {
         });
         btnRow.addView(approveBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34, 0, 0, 8, 0));
 
-        TextView dismissBtn = createActionChip(context, "Dismiss", 0x2264748B, Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
+        TextView dismissBtn = createActionChip(context, "Dismiss", 0x2264748B,
+                Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         dismissBtn.setOnClickListener(v -> {
             config.setPendingOwnerSuggestion("");
             refreshPendingSuggestionCard(config);
         });
         btnRow.addView(dismissBtn, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 34));
-        return card;
+        return wrap;
     }
 
     private void refreshPendingSuggestionCard(AiCallConfig config) {
-        if (pendingSuggestionCard == null || pendingSuggestionTextView == null) return;
+        if (pendingSuggestionSection == null || pendingSuggestionTextView == null)
+            return;
         String pending = config.getPendingOwnerSuggestion();
         if (pending.isEmpty()) {
-            pendingSuggestionCard.setVisibility(View.GONE);
+            pendingSuggestionSection.setVisibility(View.GONE);
         } else {
             pendingSuggestionTextView.setText(pending);
-            pendingSuggestionCard.setVisibility(View.VISIBLE);
+            pendingSuggestionSection.setVisibility(View.VISIBLE);
         }
     }
 
     private void rebuildBusyChips(final Context context, final AiCallConfig config) {
-        if (busyChipsRow == null) return;
+        if (busyChipsRow == null)
+            return;
         busyChipsRow.removeAllViews();
 
         if (config.isBusyModeActive()) {
@@ -488,20 +650,20 @@ public class AiCallSettingsActivity extends BaseFragment {
             clearChip.setOnClickListener(v -> {
                 config.clearBusyMode();
                 rebuildBusyChips(context, config);
-                refreshHeroCard(config);
+                refreshLivePreview(config);
                 BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Busy mode cleared").show();
             });
             busyChipsRow.addView(clearChip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 8, 0));
         }
 
-        final String[] labels = {"Driving · 30m", "Meeting · 1h", "Busy · 2h", "Sleeping · 8h"};
+        final String[] labels = { "Driving · 30m", "Meeting · 1h", "Busy · 2h", "Sleeping · 8h" };
         final String[] statuses = {
                 "Owner is currently driving and cannot pick up calls right now.",
                 "Owner is in a meeting for about 1 hour; take a message unless urgent.",
                 "Owner is busy for the next 2 hours and will call back later.",
                 "Owner is sleeping and unavailable until morning; take a message."
         };
-        final long[] durations = {30L * 60_000L, 60L * 60_000L, 120L * 60_000L, 8L * 3600_000L};
+        final long[] durations = { 30L * 60_000L, 60L * 60_000L, 120L * 60_000L, 8L * 3600_000L };
 
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
@@ -513,7 +675,7 @@ public class AiCallSettingsActivity extends BaseFragment {
                 }
                 config.setBusyMode(statuses[idx], durations[idx]);
                 rebuildBusyChips(context, config);
-                refreshHeroCard(config);
+                refreshLivePreview(config);
                 BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, labels[idx] + " active").show();
             });
             busyChipsRow.addView(chip, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, 36, 0, 0, 8, 0));
@@ -542,7 +704,26 @@ public class AiCallSettingsActivity extends BaseFragment {
             if (which >= 0 && which < AiCallConfig.FILTER_IDS.length) {
                 config.setCallFilterMode(AiCallConfig.FILTER_IDS[which]);
                 callFilterValueView.setText(formatFilterBadge(config));
-                refreshHeroCard(config);
+                refreshLivePreview(config);
+            }
+        });
+        showDialog(builder.create());
+    }
+
+    private void showTranscriptLanguageDialog(Context context, final AiCallConfig config) {
+        AlertDialog.Builder builder = new AlertDialog.Builder(context);
+        builder.setTitle("Live Translate Caller Speech To:");
+        builder.setItems(AiCallConfig.TRANSCRIPT_LANG_LABELS, (dialog, which) -> {
+            if (which >= 0 && which < AiCallConfig.TRANSCRIPT_LANG_CODES.length) {
+                config.setTranscriptLanguageCode(AiCallConfig.TRANSCRIPT_LANG_CODES[which]);
+                previewShowOriginal = false;
+                if (transcriptLangValueView != null) {
+                    transcriptLangValueView.setText(config.getTranscriptLanguageLabel());
+                }
+                refreshLivePreview(config);
+                BulletinFactory.of(this)
+                        .createSimpleBulletin(R.raw.contact_check, "Transcript language: " + config.getTranscriptLanguageLabel())
+                        .show();
             }
         });
         showDialog(builder.create());
@@ -560,7 +741,8 @@ public class AiCallSettingsActivity extends BaseFragment {
     }
 
     private void rebuildProfileChips(Context context, AiCallConfig config) {
-        if (profileChipsRow == null) return;
+        if (profileChipsRow == null)
+            return;
         profileChipsRow.removeAllViews();
         String activeId = config.getProfileId();
 
@@ -575,7 +757,8 @@ public class AiCallSettingsActivity extends BaseFragment {
             chip.setTypeface(selected ? AndroidUtilities.bold() : null);
             chip.setTextColor(selected ? Color.WHITE : Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
             chip.setGravity(Gravity.CENTER);
-            chip.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(7), AndroidUtilities.dp(14), AndroidUtilities.dp(7));
+            chip.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(7), AndroidUtilities.dp(14),
+                    AndroidUtilities.dp(7));
 
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(AndroidUtilities.dp(18));
@@ -593,7 +776,7 @@ public class AiCallSettingsActivity extends BaseFragment {
                     modeInstructionValueView.setText(formatModeInstructionBadge(config));
                 }
                 rebuildProfileChips(context, config);
-                refreshHeroCard(config);
+                refreshLivePreview(config);
                 if ("custom".equals(pId) && !config.hasCustomProfileInstruction("custom")) {
                     showProfileInstructionDialog(context, config);
                 } else {
@@ -605,7 +788,7 @@ public class AiCallSettingsActivity extends BaseFragment {
     }
 
     private TextView addSquircleRow(
-            LinearLayout card,
+            LinearLayout section,
             Context context,
             int iconRes,
             int topColor,
@@ -618,12 +801,13 @@ public class AiCallSettingsActivity extends BaseFragment {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(Theme.getSelectorDrawable(true));
-        row.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(11), AndroidUtilities.dp(18), AndroidUtilities.dp(11));
+        row.setPadding(AndroidUtilities.dp(18), AndroidUtilities.dp(11), AndroidUtilities.dp(18),
+                AndroidUtilities.dp(11));
 
         FrameLayout badge = new FrameLayout(context);
         GradientDrawable sq = new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{topColor, bottomColor});
+                new int[] { topColor, bottomColor });
         sq.setCornerRadius(AndroidUtilities.dp(9));
         badge.setBackground(sq);
         ImageView iv = new ImageView(context);
@@ -646,24 +830,24 @@ public class AiCallSettingsActivity extends BaseFragment {
         value.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlueHeader));
         value.setSingleLine(true);
         value.setEllipsize(TextUtils.TruncateAt.END);
-        value.setMaxWidth(AndroidUtilities.dp(150));
+        value.setMaxWidth(AndroidUtilities.dp(155));
         row.addView(value, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
 
         row.setOnClickListener(v -> onClick.run());
-        card.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        section.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
 
         if (dividerAfter) {
-            addInsetDivider(card, context);
+            addInsetDivider(section, context);
         }
         return value;
     }
 
-    private static void addInsetDivider(LinearLayout card, Context context) {
+    private static void addInsetDivider(LinearLayout section, Context context) {
         View div = new View(context);
         div.setBackgroundColor(Theme.getColor(Theme.key_divider));
         LinearLayout.LayoutParams lp = LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1);
         lp.leftMargin = AndroidUtilities.dp(64);
-        card.addView(div, lp);
+        section.addView(div, lp);
     }
 
     // ---- Native Dialog Pickers ----
@@ -719,7 +903,6 @@ public class AiCallSettingsActivity extends BaseFragment {
         final AlertDialog[] dialogHolder = new AlertDialog[]{null};
 
         for (int i = 0; i < AiCallConfig.VOICE_NAMES.length; i++) {
-            final int idx = i;
             final String vName = AiCallConfig.VOICE_NAMES[i];
             final String vLabel = AiCallConfig.VOICE_LABELS[i];
             boolean isCurrent = vName.equals(selectedVoice);
@@ -790,7 +973,7 @@ public class AiCallSettingsActivity extends BaseFragment {
                 VoicePreviewPlayer.stopCurrent();
                 config.setVoiceName(vName);
                 voiceValueView.setText(vLabel);
-                refreshHeroCard(config);
+                refreshLivePreview(config);
                 if (dialogHolder[0] != null) {
                     dialogHolder[0].dismiss();
                 }
@@ -870,7 +1053,8 @@ public class AiCallSettingsActivity extends BaseFragment {
             String val = input.getText() != null ? input.getText().toString().trim() : "";
             config.setApiKey(val);
             apiKeyValueView.setText(val.isEmpty() ? "Tap to add key" : "Saved locally");
-            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, val.isEmpty() ? "API key cleared" : "API key saved locally").show();
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check,
+                    val.isEmpty() ? "API key cleared" : "API key saved locally").show();
         });
         builder.setNeutralButton("Clear", (d, w) -> {
             config.setApiKey("");
@@ -892,7 +1076,7 @@ public class AiCallSettingsActivity extends BaseFragment {
                 config.applyModelPreset(AiCallConfig.MODEL_IDS[which]);
                 modelValueView.setText(config.getPresetLabelForModel(config.getModelId()));
                 apiVersionValueView.setText(config.getApiVersion());
-                refreshHeroCard(config);
+                refreshLivePreview(config);
             } else if (which == options.length - 1) {
                 showCustomModelIdDialog(context, config);
             }
@@ -910,7 +1094,7 @@ public class AiCallSettingsActivity extends BaseFragment {
             if (!val.isEmpty()) {
                 config.setModelId(val);
                 modelValueView.setText(config.getPresetLabelForModel(val));
-                refreshHeroCard(config);
+                refreshLivePreview(config);
             }
         });
         builder.setNegativeButton("Cancel", null);
@@ -971,49 +1155,76 @@ public class AiCallSettingsActivity extends BaseFragment {
             if (which >= 0 && which < users.size() && getParentActivity() != null) {
                 TLRPC.User target = users.get(which);
                 AiCallController.getInstance().prepareAiOutgoingCall(target.id, goal, false);
-                VoIPHelper.startCall(target, false, false, getParentActivity(), null, AccountInstance.getInstance(currentAccount));
+                VoIPHelper.startCall(target, false, false, getParentActivity(), null,
+                        AccountInstance.getInstance(currentAccount));
             }
         });
         showDialog(builder.create());
     }
 
-    // ---- UI Helpers ----
+    // ---- Native Telegram Section & Divider Helpers ----
+
+    private static int nearestDelayIndex(int seconds) {
+        int bestIdx = 2;
+        int bestDiff = Integer.MAX_VALUE;
+        for (int i = 0; i < RING_DELAY_STEPS.length; i++) {
+            int d = Math.abs(RING_DELAY_STEPS[i] - seconds);
+            if (d < bestDiff) {
+                bestDiff = d;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
 
     private static String formatOwnerDataBadge(String data) {
-        if (data == null || data.trim().isEmpty()) return "Not set";
+        if (data == null || data.trim().isEmpty())
+            return "Not set";
         return data.trim().length() + " chars";
     }
 
     private void updateDelayLabel(int seconds) {
-        if (delayValueView == null) return;
-        if (seconds == 0) delayValueView.setText("0s (Instant)");
-        else if (seconds == 60) delayValueView.setText("60s (1 min)");
-        else delayValueView.setText(seconds + "s");
+        if (delayCaptionView == null)
+            return;
+        if (seconds == 0)
+            delayCaptionView.setText("0s (Instant)");
+        else if (seconds == 60)
+            delayCaptionView.setText("60s (1 min)");
+        else
+            delayCaptionView.setText(seconds + "s");
     }
 
-    private static LinearLayout createCard(Context context) {
-        LinearLayout card = new LinearLayout(context);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(AndroidUtilities.dp(16));
-        bg.setColor(Theme.getColor(Theme.key_windowBackgroundWhite));
-        card.setBackground(bg);
-        return card;
+    private static LinearLayout createEdgeSection(Context context) {
+        LinearLayout section = new LinearLayout(context);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        return section;
     }
 
-    private static void addHeader(LinearLayout card, Context context, String title) {
+    private static void addHeader(LinearLayout section, Context context, String title) {
         HeaderCell header = new HeaderCell(context);
         header.setText(title);
-        card.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        section.addView(header, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    private static void addShadowSection(LinearLayout root, Context context) {
+        ShadowSectionCell shadow = new ShadowSectionCell(context);
+        shadow.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+        root.addView(shadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
     private static void addInfo(LinearLayout root, Context context, String text) {
         TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
         info.setText(text);
+        Drawable d = Theme.getThemedDrawableByKey(context, R.drawable.greydivider_bottom, Theme.key_windowBackgroundGrayShadow);
+        if (d != null) {
+            info.setBackground(d);
+        }
         root.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
     }
 
-    private static EditTextBoldCursor createDialogInput(Context context, String hint, String initial, boolean multiline) {
+    private static EditTextBoldCursor createDialogInput(Context context, String hint, String initial,
+            boolean multiline) {
         EditTextBoldCursor input = new EditTextBoldCursor(context);
         input.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
         input.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
@@ -1023,11 +1234,11 @@ public class AiCallSettingsActivity extends BaseFragment {
         input.setLineColors(
                 Theme.getColor(Theme.key_windowBackgroundWhiteInputField),
                 Theme.getColor(Theme.key_windowBackgroundWhiteInputFieldActivated),
-                Theme.getColor(Theme.key_text_RedRegular)
-        );
+                Theme.getColor(Theme.key_text_RedRegular));
         input.setHint(hint);
         if (multiline) {
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             input.setMinLines(3);
             input.setMaxLines(8);
             input.setGravity(Gravity.TOP | Gravity.START);
@@ -1043,18 +1254,21 @@ public class AiCallSettingsActivity extends BaseFragment {
 
     private static FrameLayout wrapDialogInput(Context context, View input) {
         FrameLayout box = new FrameLayout(context);
-        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(6), AndroidUtilities.dp(20), AndroidUtilities.dp(6));
+        box.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(6), AndroidUtilities.dp(20),
+                AndroidUtilities.dp(6));
         box.addView(input, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
         return box;
     }
 
     private static boolean hasAudioPermission(Context context) {
-        return ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        return ContextCompat.checkSelfPermission(context,
+                Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void requestAudioPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && getParentActivity() != null) {
-            getParentActivity().requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_CODE_RECORD_AUDIO);
+            getParentActivity().requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO },
+                    REQUEST_CODE_RECORD_AUDIO);
         }
     }
 }

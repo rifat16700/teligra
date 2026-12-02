@@ -34,6 +34,8 @@ public final class AiCallHistoryStore {
         public int handoverCount = 0;
         public String audioFilePath = "";
         public String summaryAudioFilePath = "";
+        public int audioMsgId = 0;
+        public int summaryAudioMsgId = 0;
         public String detailedSummary = "";
         public List<CallContextMemory.ChatEntry> messages = new ArrayList<>();
     }
@@ -64,6 +66,8 @@ public final class AiCallHistoryStore {
             obj.put("handoverCount", record.handoverCount);
             obj.put("audioFilePath", record.audioFilePath != null ? record.audioFilePath : "");
             obj.put("summaryAudioFilePath", record.summaryAudioFilePath != null ? record.summaryAudioFilePath : "");
+            obj.put("audioMsgId", record.audioMsgId);
+            obj.put("summaryAudioMsgId", record.summaryAudioMsgId);
             obj.put("detailedSummary", record.detailedSummary != null ? record.detailedSummary : "");
 
             JSONArray arr = new JSONArray();
@@ -73,6 +77,12 @@ public final class AiCallHistoryStore {
                     m.put("role", e.role);
                     m.put("text", e.text);
                     m.put("ts", e.timestampMs);
+                    if (e.originalText != null && !e.originalText.isEmpty()) {
+                        m.put("orig", e.originalText);
+                    }
+                    if (e.originalLang != null && !e.originalLang.isEmpty()) {
+                        m.put("origLang", e.originalLang);
+                    }
                     arr.put(m);
                 }
             }
@@ -95,41 +105,68 @@ public final class AiCallHistoryStore {
 
         for (File f : files) {
             try {
-                String raw = readAll(f);
-                if (raw.isEmpty()) continue;
-                JSONObject obj = new JSONObject(raw);
-                CallRecord r = new CallRecord();
-                r.serialId = obj.optString("serialId", f.getName().replace(".json", ""));
-                r.peerUserId = obj.optLong("peerUserId", 0L);
-                r.peerName = obj.optString("peerName", "Caller");
-                r.direction = obj.optString("direction", "INCOMING");
-                r.startedAtMs = obj.optLong("startedAtMs", f.lastModified());
-                r.durationSec = obj.optLong("durationSec", 0L);
-                r.handoverCount = obj.optInt("handoverCount", 0);
-                r.audioFilePath = obj.optString("audioFilePath", "");
-                r.summaryAudioFilePath = obj.optString("summaryAudioFilePath", "");
-                r.detailedSummary = obj.optString("detailedSummary", "");
-
-                JSONArray arr = obj.optJSONArray("messages");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        JSONObject m = arr.optJSONObject(i);
-                        if (m != null) {
-                            r.messages.add(new CallContextMemory.ChatEntry(
-                                    m.optString("role", "CALLER"),
-                                    m.optString("text", ""),
-                                    m.optLong("ts", r.startedAtMs)
-                            ));
-                        }
-                    }
+                CallRecord r = parseFile(f);
+                if (r != null) {
+                    list.add(r);
                 }
-                list.add(r);
             } catch (Throwable t) {
                 CustomLogger.e(TAG, "Failed reading call record " + f.getName(), t);
             }
         }
         Collections.sort(list, (a, b) -> Long.compare(b.startedAtMs, a.startedAtMs));
         return list;
+    }
+
+    public static synchronized CallRecord loadRecord(String serialId) {
+        if (serialId == null || serialId.trim().isEmpty()) {
+            return null;
+        }
+        File f = new File(getDir(), serialId.trim() + ".json");
+        if (!f.exists()) {
+            return null;
+        }
+        try {
+            return parseFile(f);
+        } catch (Throwable t) {
+            CustomLogger.e(TAG, "Failed reading call record " + serialId, t);
+            return null;
+        }
+    }
+
+    private static CallRecord parseFile(File f) throws Exception {
+        String raw = readAll(f);
+        if (raw.isEmpty()) return null;
+        JSONObject obj = new JSONObject(raw);
+        CallRecord r = new CallRecord();
+        r.serialId = obj.optString("serialId", f.getName().replace(".json", ""));
+        r.peerUserId = obj.optLong("peerUserId", 0L);
+        r.peerName = obj.optString("peerName", "Caller");
+        r.direction = obj.optString("direction", "INCOMING");
+        r.startedAtMs = obj.optLong("startedAtMs", f.lastModified());
+        r.durationSec = obj.optLong("durationSec", 0L);
+        r.handoverCount = obj.optInt("handoverCount", 0);
+        r.audioFilePath = obj.optString("audioFilePath", "");
+        r.summaryAudioFilePath = obj.optString("summaryAudioFilePath", "");
+        r.audioMsgId = obj.optInt("audioMsgId", 0);
+        r.summaryAudioMsgId = obj.optInt("summaryAudioMsgId", 0);
+        r.detailedSummary = obj.optString("detailedSummary", "");
+
+        JSONArray arr = obj.optJSONArray("messages");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject m = arr.optJSONObject(i);
+                if (m != null) {
+                    r.messages.add(new CallContextMemory.ChatEntry(
+                            m.optString("role", "CALLER"),
+                            m.optString("text", ""),
+                            m.optLong("ts", r.startedAtMs),
+                            m.optString("orig", ""),
+                            m.optString("origLang", "")
+                    ));
+                }
+            }
+        }
+        return r;
     }
 
     public static synchronized void deleteRecord(String serialId) {

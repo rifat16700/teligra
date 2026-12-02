@@ -14,6 +14,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -145,20 +146,42 @@ public class AiCallDetailActivity extends BaseFragment {
         wrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(24));
 
         // Call Recording Player Card
-        boolean hasRecording = record.audioFilePath != null && new File(record.audioFilePath).exists();
+        boolean hasLocalRecording = record.audioFilePath != null && new File(record.audioFilePath).exists();
+        boolean hasCloudRecording = !hasLocalRecording && record.audioMsgId != 0;
+        boolean canPlayRecording = hasLocalRecording || hasCloudRecording;
         LinearLayout playerCard = createCard(context);
         playerCard.setOrientation(LinearLayout.HORIZONTAL);
         playerCard.setGravity(Gravity.CENTER_VERTICAL);
         playerCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
 
         playCallCircleBtn = new TextView(context);
-        playCallCircleBtn.setText("▶");
+        playCallCircleBtn.setText(hasCloudRecording ? "⬇" : "▶");
         playCallCircleBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         playCallCircleBtn.setTextColor(Color.WHITE);
         playCallCircleBtn.setGravity(Gravity.CENTER);
-        playCallCircleBtn.setBackground(createCircleRipple(hasRecording ? 0xFF2AABEE : 0xFF94A3B8, 0x44FFFFFF));
-        playCallCircleBtn.setEnabled(hasRecording);
-        playCallCircleBtn.setOnClickListener(v -> togglePlayback(1, record.audioFilePath));
+        playCallCircleBtn.setBackground(createCircleRipple(canPlayRecording ? 0xFF2AABEE : 0xFF94A3B8, 0x44FFFFFF));
+        playCallCircleBtn.setEnabled(canPlayRecording);
+        playCallCircleBtn.setOnClickListener(v -> {
+            if (record.audioFilePath != null && new File(record.audioFilePath).exists()) {
+                togglePlayback(1, record.audioFilePath);
+            } else if (record.audioMsgId != 0) {
+                playCallCircleBtn.setText("…");
+                callPlayerSubtitle.setText("Downloading from Saved Messages...");
+                SavedMessagesSyncManager.downloadCloudAudio(currentAccount, record.audioMsgId, record.serialId, false, (path, err) -> {
+                    if (path != null && new File(path).exists()) {
+                        record.audioFilePath = path;
+                        callPlayerSubtitle.setText("WAV Audio · " + formatDuration(record.durationSec) + " · Tap to play");
+                        togglePlayback(1, path);
+                    } else {
+                        playCallCircleBtn.setText("⬇");
+                        callPlayerSubtitle.setText("Download failed · Tap to retry");
+                        if (err != null) {
+                            BulletinFactory.of(this).createErrorBulletin(err).show();
+                        }
+                    }
+                });
+            }
+        });
         playerCard.addView(playCallCircleBtn, LayoutHelper.createLinear(44, 44, 0, 0, 14, 0));
 
         LinearLayout infoCol = new LinearLayout(context);
@@ -173,9 +196,11 @@ public class AiCallDetailActivity extends BaseFragment {
         infoCol.addView(title);
 
         callPlayerSubtitle = new TextView(context);
-        callPlayerSubtitle.setText(hasRecording
+        callPlayerSubtitle.setText(hasLocalRecording
                 ? ("WAV Audio · " + formatDuration(record.durationSec) + " · Tap to play")
-                : "No local WAV recording saved for this call");
+                : (hasCloudRecording
+                    ? "Cloud Recording (Saved Messages) · Tap to download & play"
+                    : "No local WAV recording saved for this call"));
         callPlayerSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         callPlayerSubtitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         infoCol.addView(callPlayerSubtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));
@@ -276,6 +301,44 @@ public class AiCallDetailActivity extends BaseFragment {
                 msgTv.setTextIsSelectable(true);
                 bubble.addView(msgTv);
 
+                if (isCaller && e.originalText != null && !e.originalText.isEmpty()
+                        && !e.originalText.equalsIgnoreCase(e.text)) {
+                    final boolean[] showingOriginal = new boolean[]{false};
+                    LinearLayout origPill = new LinearLayout(context);
+                    origPill.setOrientation(LinearLayout.HORIZONTAL);
+                    origPill.setGravity(Gravity.CENTER_VERTICAL);
+                    origPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(9), AndroidUtilities.dp(3));
+                    GradientDrawable pBg = new GradientDrawable();
+                    pBg.setCornerRadius(AndroidUtilities.dp(10));
+                    pBg.setColor(dark ? 0x2664B5F6 : 0x181D74D2);
+                    origPill.setBackground(new RippleDrawable(ColorStateList.valueOf(0x332AABEE), pBg, pBg));
+
+                    ImageView trIcon = new ImageView(context);
+                    trIcon.setImageResource(R.drawable.msg_translate);
+                    trIcon.setColorFilter(dark ? 0xFF64B5F6 : 0xFF1D74D2);
+                    origPill.addView(trIcon, LayoutHelper.createLinear(13, 13, 0, 0, 5, 0));
+
+                    TextView origLabel = new TextView(context);
+                    String langSuffix = (e.originalLang != null && !e.originalLang.isEmpty()) ? (" (" + e.originalLang + ")") : "";
+                    origLabel.setText("Original" + langSuffix);
+                    origLabel.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                    origLabel.setTypeface(AndroidUtilities.bold());
+                    origLabel.setTextColor(dark ? 0xFF64B5F6 : 0xFF1D74D2);
+                    origPill.addView(origLabel);
+
+                    origPill.setOnClickListener(v -> {
+                        showingOriginal[0] = !showingOriginal[0];
+                        if (showingOriginal[0]) {
+                            msgTv.setText(e.originalText);
+                            origLabel.setText("Show Translated");
+                        } else {
+                            msgTv.setText(e.text);
+                            origLabel.setText("Original" + langSuffix);
+                        }
+                    });
+                    bubble.addView(origPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 5, 0, 2));
+                }
+
                 TextView tsTv = new TextView(context);
                 tsTv.setText(msgTimeFmt.format(new Date(e.timestampMs)));
                 tsTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11);
@@ -298,20 +361,42 @@ public class AiCallDetailActivity extends BaseFragment {
         wrap.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(24));
 
         // Bengali Voice Summary Card
-        boolean hasVoice = record.summaryAudioFilePath != null && new File(record.summaryAudioFilePath).exists();
+        boolean hasLocalVoice = record.summaryAudioFilePath != null && new File(record.summaryAudioFilePath).exists();
+        boolean hasCloudVoice = !hasLocalVoice && record.summaryAudioMsgId != 0;
+        boolean canPlayVoice = hasLocalVoice || hasCloudVoice;
         LinearLayout voiceCard = createCard(context);
         voiceCard.setOrientation(LinearLayout.HORIZONTAL);
         voiceCard.setGravity(Gravity.CENTER_VERTICAL);
         voiceCard.setPadding(AndroidUtilities.dp(14), AndroidUtilities.dp(12), AndroidUtilities.dp(14), AndroidUtilities.dp(12));
 
         playSummaryCircleBtn = new TextView(context);
-        playSummaryCircleBtn.setText("▶");
+        playSummaryCircleBtn.setText(hasCloudVoice ? "⬇" : "▶");
         playSummaryCircleBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
         playSummaryCircleBtn.setTextColor(Color.WHITE);
         playSummaryCircleBtn.setGravity(Gravity.CENTER);
-        playSummaryCircleBtn.setBackground(createCircleRipple(hasVoice ? 0xFF10B981 : 0xFF94A3B8, 0x44FFFFFF));
-        playSummaryCircleBtn.setEnabled(hasVoice);
-        playSummaryCircleBtn.setOnClickListener(v -> togglePlayback(2, record.summaryAudioFilePath));
+        playSummaryCircleBtn.setBackground(createCircleRipple(canPlayVoice ? 0xFF10B981 : 0xFF94A3B8, 0x44FFFFFF));
+        playSummaryCircleBtn.setEnabled(canPlayVoice);
+        playSummaryCircleBtn.setOnClickListener(v -> {
+            if (record.summaryAudioFilePath != null && new File(record.summaryAudioFilePath).exists()) {
+                togglePlayback(2, record.summaryAudioFilePath);
+            } else if (record.summaryAudioMsgId != 0) {
+                playSummaryCircleBtn.setText("…");
+                summaryPlayerSubtitle.setText("Downloading voice summary from Saved Messages...");
+                SavedMessagesSyncManager.downloadCloudAudio(currentAccount, record.summaryAudioMsgId, record.serialId, true, (path, err) -> {
+                    if (path != null && new File(path).exists()) {
+                        record.summaryAudioFilePath = path;
+                        summaryPlayerSubtitle.setText("AI Bengali Audio Explanation · Tap to play");
+                        togglePlayback(2, path);
+                    } else {
+                        playSummaryCircleBtn.setText("⬇");
+                        summaryPlayerSubtitle.setText("Download failed · Tap to retry");
+                        if (err != null) {
+                            BulletinFactory.of(this).createErrorBulletin(err).show();
+                        }
+                    }
+                });
+            }
+        });
         voiceCard.addView(playSummaryCircleBtn, LayoutHelper.createLinear(44, 44, 0, 0, 14, 0));
 
         LinearLayout vCol = new LinearLayout(context);
@@ -326,9 +411,11 @@ public class AiCallDetailActivity extends BaseFragment {
         vCol.addView(vTitle);
 
         summaryPlayerSubtitle = new TextView(context);
-        summaryPlayerSubtitle.setText(hasVoice
+        summaryPlayerSubtitle.setText(hasLocalVoice
                 ? "AI Bengali Audio Explanation · Tap to play"
-                : "Bengali voice explanation not available for this call");
+                : (hasCloudVoice
+                    ? "Cloud Voice Summary (Saved Messages) · Tap to download & play"
+                    : "Bengali voice explanation not available for this call"));
         summaryPlayerSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
         summaryPlayerSubtitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         vCol.addView(summaryPlayerSubtitle, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 2, 0, 0));

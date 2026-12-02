@@ -22,8 +22,10 @@ import org.telegram.ui.Components.LayoutHelper;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 /**
  * 4-State Smart Native Telegram VoIP + Live Chat Call Overlay:
@@ -44,6 +46,7 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
     };
 
     private final SimpleDateFormat msgTimeFmt = new SimpleDateFormat("HH:mm", Locale.US);
+    private final Set<Long> showOriginalTimestamps = new HashSet<>();
 
     private LinearLayout expandedContainer;
     private LinearLayout minimizedPill;
@@ -675,13 +678,55 @@ public final class AiCallOverlayView extends FrameLayout implements CallContextM
                 bubble.addView(senderTag, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 2));
             }
 
+            final boolean showOrig = isCaller
+                    && e.originalText != null
+                    && !e.originalText.isEmpty()
+                    && !e.originalText.equalsIgnoreCase(e.text)
+                    && showOriginalTimestamps.contains(e.timestampMs);
+
             TextView msgView = new TextView(context);
-            msgView.setText(e.text);
+            msgView.setText(showOrig ? e.originalText : e.text);
             msgView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15);
             msgView.setTextColor(Color.WHITE);
             msgView.setMaxWidth(maxBubbleWidth);
             msgView.setLineSpacing(AndroidUtilities.dp(2), 1f);
             bubble.addView(msgView);
+
+            if (isCaller && e.originalText != null && !e.originalText.isEmpty()
+                    && !e.originalText.equalsIgnoreCase(e.text)) {
+                LinearLayout origPill = new LinearLayout(context);
+                origPill.setOrientation(LinearLayout.HORIZONTAL);
+                origPill.setGravity(Gravity.CENTER_VERTICAL);
+                origPill.setPadding(AndroidUtilities.dp(8), AndroidUtilities.dp(3), AndroidUtilities.dp(9), AndroidUtilities.dp(3));
+                GradientDrawable pBg = new GradientDrawable();
+                pBg.setCornerRadius(AndroidUtilities.dp(10));
+                pBg.setColor(0x2864B5F6);
+                origPill.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), pBg, pBg));
+
+                ImageView trIcon = new ImageView(context);
+                trIcon.setImageResource(R.drawable.msg_translate);
+                trIcon.setColorFilter(0xFF64B5F6);
+                origPill.addView(trIcon, LayoutHelper.createLinear(13, 13, 0, 0, 5, 0));
+
+                TextView origTextBtn = new TextView(context);
+                String langSuffix = (e.originalLang != null && !e.originalLang.isEmpty()) ? (" (" + e.originalLang + ")") : "";
+                origTextBtn.setText(showOrig ? "Show Translated" : ("Original" + langSuffix));
+                origTextBtn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f);
+                origTextBtn.setTypeface(AndroidUtilities.bold());
+                origTextBtn.setTextColor(0xFF64B5F6);
+                origPill.addView(origTextBtn);
+
+                final long entryTs = e.timestampMs;
+                origPill.setOnClickListener(v -> {
+                    if (showOriginalTimestamps.contains(entryTs)) {
+                        showOriginalTimestamps.remove(entryTs);
+                    } else {
+                        showOriginalTimestamps.add(entryTs);
+                    }
+                    refreshChatMessages();
+                });
+                bubble.addView(origPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 5, 0, 2));
+            }
 
             TextView timeView = new TextView(context);
             timeView.setText(msgTimeFmt.format(new Date(e.timestampMs)));

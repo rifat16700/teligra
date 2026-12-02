@@ -21,11 +21,19 @@ public final class CallContextMemory {
         public final String role; // "CALLER", "AI", "OWNER", "SYSTEM"
         public final String text;
         public final long timestampMs;
+        public final String originalText;
+        public final String originalLang;
 
         public ChatEntry(String role, String text, long timestampMs) {
+            this(role, text, timestampMs, null, null);
+        }
+
+        public ChatEntry(String role, String text, long timestampMs, String originalText, String originalLang) {
             this.role = role;
             this.text = text;
             this.timestampMs = timestampMs;
+            this.originalText = (originalText != null && !originalText.trim().isEmpty()) ? originalText : null;
+            this.originalLang = (originalLang != null && !originalLang.trim().isEmpty()) ? originalLang : null;
         }
     }
 
@@ -79,35 +87,64 @@ public final class CallContextMemory {
     }
 
     public synchronized void addOrAppendEntry(String role, String text, boolean mergeWithLastSameRole) {
-        if (text == null || text.isEmpty())
+        addOrAppendTranslatedEntry(role, text, null, null, mergeWithLastSameRole);
+    }
+
+    public synchronized void addOrAppendTranslatedEntry(
+            String role,
+            String translatedText,
+            String originalText,
+            String originalLang,
+            boolean mergeWithLastSameRole) {
+        if (translatedText == null || translatedText.isEmpty())
             return;
+        String cleanOrig = (originalText != null && !originalText.trim().isEmpty()
+                && !originalText.trim().equalsIgnoreCase(translatedText.trim())) ? originalText : null;
+        String cleanOrigLang = (cleanOrig != null && originalLang != null && !originalLang.trim().isEmpty())
+                ? originalLang.trim() : null;
+
         if (mergeWithLastSameRole && !entries.isEmpty()) {
             int lastIdx = entries.size() - 1;
             ChatEntry last = entries.get(lastIdx);
             if (last.role.equals(role)) {
                 long now = System.currentTimeMillis();
-                boolean gapPause = (now - last.timestampMs) >= 1200L;
-                boolean needsSpace = false;
-                if (gapPause && !last.text.isEmpty()
-                        && !Character.isWhitespace(last.text.charAt(last.text.length() - 1))) {
-                    char first = text.charAt(0);
-                    if (!Character.isWhitespace(first) && ".,?!।:;".indexOf(first) < 0) {
-                        needsSpace = true;
-                    }
-                }
-                String merged = last.text + (needsSpace ? " " : "") + text;
+                String merged = mergeTokenText(last.text, translatedText, now - last.timestampMs);
                 if (merged.trim().isEmpty())
                     return;
-                entries.set(lastIdx, new ChatEntry(role, merged, now));
+
+                String mergedOrig = last.originalText;
+                if (cleanOrig != null) {
+                    if (mergedOrig == null || mergedOrig.isEmpty()) {
+                        mergedOrig = cleanOrig.trim();
+                    } else {
+                        mergedOrig = mergeTokenText(mergedOrig, cleanOrig, now - last.timestampMs);
+                    }
+                }
+                String mergedLang = cleanOrigLang != null ? cleanOrigLang : last.originalLang;
+                entries.set(lastIdx, new ChatEntry(role, merged, now, mergedOrig, mergedLang));
                 notifyListeners();
                 return;
             }
         }
-        String clean = text.trim();
+        String clean = translatedText.trim();
         if (clean.isEmpty())
             return;
-        entries.add(new ChatEntry(role, clean, System.currentTimeMillis()));
+        entries.add(new ChatEntry(role, clean, System.currentTimeMillis(),
+                cleanOrig != null ? cleanOrig.trim() : null, cleanOrigLang));
         notifyListeners();
+    }
+
+    private static String mergeTokenText(String prev, String next, long elapsedMs) {
+        boolean gapPause = elapsedMs >= 1200L;
+        boolean needsSpace = false;
+        if (gapPause && !prev.isEmpty()
+                && !Character.isWhitespace(prev.charAt(prev.length() - 1))) {
+            char first = next.charAt(0);
+            if (!Character.isWhitespace(first) && ".,?!।:;".indexOf(first) < 0) {
+                needsSpace = true;
+            }
+        }
+        return prev + (needsSpace ? " " : "") + next;
     }
 
     public synchronized void recordTakeOverFromAi(String externalSummary) {

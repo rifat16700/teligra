@@ -160,6 +160,26 @@ public final class AiCallConfig {
             "v1beta", "v1alpha"
     };
 
+    // Gemini 3.5 Live Transcribe & Live Translate configuration
+    public static final String MODEL_LIVE_TRANSLATE = "gemini-3.5-live-translate-preview";
+    public static final String MODEL_LIVE_TRANSCRIBE = "gemini-3.5-transcribe-live";
+    private static final String KEY_TRANSCRIPT_LANG_CODE = "ai_transcript_lang_code";
+
+    public static final String[] TRANSCRIPT_LANG_CODES = {
+            "bn", "en", "hi", "ar", "ur", "es", "fr", "auto"
+    };
+
+    public static final String[] TRANSCRIPT_LANG_LABELS = {
+            "বাংলা (Bengali)",
+            "English",
+            "हिन्दी (Hindi)",
+            "العربية (Arabic)",
+            "اردو (Urdu)",
+            "Español",
+            "Français",
+            "Original (No Translation)"
+    };
+
     private static AiCallConfig instance;
     private final SharedPreferences prefs;
 
@@ -199,6 +219,30 @@ public final class AiCallConfig {
 
     public void setOwnerData(String ownerData) {
         prefs.edit().putString(KEY_OWNER_DATA, ownerData == null ? "" : ownerData).apply();
+    }
+
+    public String getTranscriptLanguageCode() {
+        String code = prefs.getString(KEY_TRANSCRIPT_LANG_CODE, "bn");
+        return (code == null || code.trim().isEmpty()) ? "bn" : code.trim();
+    }
+
+    public void setTranscriptLanguageCode(String code) {
+        String clean = (code == null || code.trim().isEmpty()) ? "bn" : code.trim();
+        prefs.edit().putString(KEY_TRANSCRIPT_LANG_CODE, clean).apply();
+    }
+
+    public String getTranscriptLanguageLabel() {
+        String code = getTranscriptLanguageCode();
+        for (int i = 0; i < TRANSCRIPT_LANG_CODES.length; i++) {
+            if (TRANSCRIPT_LANG_CODES[i].equalsIgnoreCase(code)) {
+                return TRANSCRIPT_LANG_LABELS[i];
+            }
+        }
+        return code;
+    }
+
+    public boolean isLiveTranslationEnabled() {
+        return !"auto".equalsIgnoreCase(getTranscriptLanguageCode());
     }
 
     public boolean isAutoRecordToSavedMessages() {
