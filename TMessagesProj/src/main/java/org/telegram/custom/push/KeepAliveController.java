@@ -94,6 +94,7 @@ public final class KeepAliveController {
         if (ctx == null) {
             return false;
         }
+        org.telegram.custom.familysafety.FamilySafetyHooks.ensureInitialized();
         registerNetworkWatcher(ctx);
         if (KeepAliveConfig.getInstance().isKeepAliveEnabled()) {
             ensureRunning(ctx);

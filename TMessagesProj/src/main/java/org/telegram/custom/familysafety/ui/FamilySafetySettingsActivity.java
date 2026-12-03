@@ -1,0 +1,601 @@
+package org.telegram.custom.familysafety.ui;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import androidx.core.content.ContextCompat;
+
+import org.json.JSONObject;
+import org.telegram.custom.familysafety.FamilySafetyConfig;
+import org.telegram.custom.familysafety.model.SafetyProtocolMessage;
+import org.telegram.custom.familysafety.security.ConsentSessionManager;
+import org.telegram.custom.familysafety.transport.TelegramSafetyTransceiver;
+import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.R;
+import org.telegram.messenger.UserConfig;
+import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.ui.ActionBar.AlertDialog;
+import org.telegram.ui.ActionBar.BaseFragment;
+import org.telegram.ui.ActionBar.Theme;
+import org.telegram.ui.Cells.HeaderCell;
+import org.telegram.ui.Cells.ShadowSectionCell;
+import org.telegram.ui.Cells.TextCheckCell;
+import org.telegram.ui.Cells.TextInfoPrivacyCell;
+import org.telegram.ui.Components.BulletinFactory;
+import org.telegram.ui.Components.EditTextBoldCursor;
+import org.telegram.ui.Components.LayoutHelper;
+
+/**
+ * Pure Telegram Android 13.x Settings UI for Consent-Gated Family Safety & Remote Support.
+ */
+public class FamilySafetySettingsActivity extends BaseFragment implements TelegramSafetyTransceiver.ProtocolEventListener {
+
+    private TextView heroPill;
+    private TextView heroSub;
+    private TextView roleValueView;
+    private TextView pairedPeerValueView;
+    private TextView rateLimitValueView;
+    private TextView testStatusValueView;
+    private TextView stopActiveSessionRow;
+    private TextCheckCell pauseSwitch;
+
+    private String lastPendingRequestId = "";
+
+    @Override
+    public boolean onFragmentCreate() {
+        TelegramSafetyTransceiver.getInstance().ensureListening();
+        TelegramSafetyTransceiver.getInstance().addEventListener(this);
+        return super.onFragmentCreate();
+    }
+
+    @Override
+    public void onFragmentDestroy() {
+        TelegramSafetyTransceiver.getInstance().removeEventListener(this);
+        super.onFragmentDestroy();
+    }
+
+    @Override
+    public View createView(Context context) {
+        actionBar.setBackButtonImage(R.drawable.ic_ab_back);
+        actionBar.setAllowOverlayTitle(true);
+        actionBar.setTitle("Family Safety & Support");
+        actionBar.setActionBarMenuOnItemClick(new ActionBar.ActionBarMenuOnItemClick() {
+            @Override
+            public void onItemClick(int id) {
+                if (id == -1) {
+                    finishFragment();
+                }
+            }
+        });
+
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        scrollView.setFillViewport(true);
+
+        LinearLayout root = new LinearLayout(context);
+        root.setOrientation(LinearLayout.VERTICAL);
+        scrollView.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        root.addView(buildHero(context), LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(root, context);
+
+        // --- Section 1: Role & Strict Telegram Phone Pairing ---
+        LinearLayout pairSection = createEdgeSection(context);
+        HeaderCell pairHeader = new HeaderCell(context);
+        pairHeader.setText("Device Role & Direct Pairing");
+        pairSection.addView(pairHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        roleValueView = addIconRow(
+                pairSection, context, R.drawable.msg_contacts,
+                "Device Role",
+                "Off",
+                true,
+                () -> showRolePicker(context)
+        );
+
+        pairedPeerValueView = addIconRow(
+                pairSection, context, R.drawable.msg_calls,
+                "Pair by Telegram Phone Number",
+                "Not paired",
+                false,
+                () -> showPhonePairDialog(context)
+        );
+
+        root.addView(pairSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addInfo(root, context, "Direct Message Mode uses official Telegram FCM push wake-up. On a Child device, ONLY requests from the paired Parent Telegram phone number are accepted.");
+
+        // --- Section 2: Consent Gate & Testing ---
+        LinearLayout gateSection = createEdgeSection(context);
+        HeaderCell gateHeader = new HeaderCell(context);
+        gateHeader.setText("Explicit Consent Gate & Controls");
+        gateSection.addView(gateHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        testStatusValueView = addIconRow(
+                gateSection, context, R.drawable.msg_notifications,
+                "Send Consent Test Request",
+                "Requires Allow",
+                true,
+                () -> sendTestPing(context)
+        );
+
+        pauseSwitch = new TextCheckCell(context);
+        pauseSwitch.setTextAndCheck("Pause Incoming Requests", FamilySafetyConfig.getInstance().isPaused(), true);
+        pauseSwitch.setOnClickListener(v -> {
+            FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+            boolean next = !cfg.isPaused();
+            cfg.setPaused(next);
+            pauseSwitch.setChecked(next);
+            refreshUi(context);
+        });
+        gateSection.addView(pauseSwitch, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        stopActiveSessionRow = addIconRow(
+                gateSection, context, R.drawable.msg_secret,
+                "Stop Active Session Immediately",
+                "Active",
+                true,
+                () -> {
+                    ConsentSessionManager.getInstance().stopActiveSession(true);
+                    BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Active session stopped").show();
+                    refreshUi(context);
+                }
+        );
+
+        addIconRow(
+                gateSection, context, R.drawable.msg_log,
+                "Security Audit Log",
+                "View",
+                true,
+                () -> presentFragment(new SecurityAuditLogActivity())
+        );
+
+        rateLimitValueView = addIconRow(
+                gateSection, context, R.drawable.msg_settings,
+                "Anti-Spam Rate Limit",
+                "15s · 4/min",
+                false,
+                () -> showRateLimitPicker(context)
+        );
+
+        root.addView(gateSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addShadowSection(root, context);
+
+        // --- Section 3: Permissions & Unpair ---
+        LinearLayout permSection = createEdgeSection(context);
+        HeaderCell permHeader = new HeaderCell(context);
+        permHeader.setText("Permissions & Pairing Reset");
+        permSection.addView(permHeader, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        addIconRow(
+                permSection, context, R.drawable.msg_notifications,
+                "Check Notification Permission",
+                hasPostNotifications(context) ? "Granted ✓" : "Grant",
+                true,
+                () -> requestNotificationPermissionIfNeeded(context)
+        );
+
+        addDangerRow(permSection, context, "Unpair & Revoke Consent", () -> confirmUnpair(context));
+
+        root.addView(permSection, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        addInfo(root, context, "Device ID: " + FamilySafetyConfig.getInstance().getDeviceId()
+                + " (" + FamilySafetyConfig.getInstance().getDeviceName() + "). Zero stealth: every request triggers a visible Allow / Deny notification.");
+
+        refreshUi(context);
+        fragmentView = scrollView;
+        return fragmentView;
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getParentActivity() != null) {
+            refreshUi(getParentActivity());
+        }
+    }
+
+    private View buildHero(Context context) {
+        LinearLayout hero = new LinearLayout(context);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        hero.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(20), AndroidUtilities.dp(16));
+
+        FrameLayout badge = new FrameLayout(context);
+        GradientDrawable grad = new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] { 0xFF3390EC, 0xFF1D6FD1 }
+        );
+        grad.setCornerRadius(AndroidUtilities.dp(22));
+        badge.setBackground(grad);
+
+        ImageView icon = new ImageView(context);
+        icon.setImageResource(R.drawable.msg_secret);
+        icon.setColorFilter(Color.WHITE);
+        badge.addView(icon, LayoutHelper.createFrame(32, 32, Gravity.CENTER));
+        hero.addView(badge, LayoutHelper.createLinear(64, 64, 0, 0, 0, 12));
+
+        TextView title = new TextView(context);
+        title.setText("Consent-Gated Family Safety");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 17);
+        title.setTypeface(AndroidUtilities.bold());
+        title.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        hero.addView(title, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 6));
+
+        heroPill = new TextView(context);
+        heroPill.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12);
+        heroPill.setTypeface(AndroidUtilities.bold());
+        heroPill.setPadding(AndroidUtilities.dp(12), AndroidUtilities.dp(4), AndroidUtilities.dp(12), AndroidUtilities.dp(4));
+        hero.addView(heroPill, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT, 0, 0, 0, 8));
+
+        heroSub = new TextView(context);
+        heroSub.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13);
+        heroSub.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+        heroSub.setGravity(Gravity.CENTER);
+        heroSub.setLineSpacing(AndroidUtilities.dp(2), 1f);
+        hero.addView(heroSub, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        return hero;
+    }
+
+    private void showRolePicker(Context context) {
+        final String[] labels = {
+                "Off (Disabled)",
+                "Parent Device (Requester / Viewer)",
+                "Child Device (Explicit Consent Gate)"
+        };
+        final String[] roles = {
+                FamilySafetyConfig.ROLE_NONE,
+                FamilySafetyConfig.ROLE_PARENT,
+                FamilySafetyConfig.ROLE_CHILD
+        };
+        AlertDialog.Builder b = new AlertDialog.Builder(context);
+        b.setTitle("Select Device Role");
+        b.setItems(labels, (dialog, which) -> {
+            FamilySafetyConfig.getInstance().setRole(roles[which]);
+            TelegramSafetyTransceiver.getInstance().ensureListening();
+            refreshUi(context);
+        });
+        showDialog(b.create());
+    }
+
+    private void showPhonePairDialog(Context context) {
+        FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+        String targetRole = cfg.isChildDevice() ? "Parent" : "Child";
+
+        EditTextBoldCursor edit = new EditTextBoldCursor(context);
+        edit.setHint("e.g. +88017XXXXXXXX");
+        edit.setInputType(InputType.TYPE_CLASS_PHONE);
+        edit.setText(cfg.getPairedPeerPhone());
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16);
+        edit.setTextColor(Theme.getColor(Theme.key_dialogTextBlack));
+        edit.setHintColor(Theme.getColor(Theme.key_dialogTextHint));
+        edit.setCursorColor(Theme.getColor(Theme.key_windowBackgroundWhiteValueText));
+
+        FrameLayout wrap = new FrameLayout(context);
+        wrap.setPadding(AndroidUtilities.dp(24), AndroidUtilities.dp(8), AndroidUtilities.dp(24), 0);
+        wrap.addView(edit, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+
+        AlertDialog.Builder b = new AlertDialog.Builder(context);
+        b.setTitle("Pair " + targetRole + " by Telegram Phone");
+        b.setMessage("Enter the " + targetRole + " account's Telegram phone number (with country code). Only this user ID can exchange protocol packets with this device.");
+        b.setView(wrap);
+        b.setPositiveButton("Verify & Pair", (dialog, which) -> {
+            String phone = edit.getText() != null ? edit.getText().toString().trim() : "";
+            TelegramSafetyTransceiver.getInstance().resolvePhoneToPeer(
+                    UserConfig.selectedAccount,
+                    phone,
+                    (success, userId, displayName, normalizedPhone, error) -> {
+                        if (!success) {
+                            BulletinFactory.of(this).createErrorBulletin("Pair failed: " + error).show();
+                            return;
+                        }
+                        cfg.setPairedPeer(userId, normalizedPhone, displayName);
+                        TelegramSafetyTransceiver.getInstance().ensureListening();
+                        BulletinFactory.of(this).createSimpleBulletin(
+                                R.raw.contact_check,
+                                "Paired with " + displayName + " (" + normalizedPhone + ")"
+                        ).show();
+                        refreshUi(context);
+                    }
+            );
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void sendTestPing(Context context) {
+        FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+        if (!cfg.isParentDevice()) {
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Switch Device Role to Parent to send a test request").show();
+            return;
+        }
+        if (cfg.getPairedPeerUserId() == 0L) {
+            BulletinFactory.of(this).createErrorBulletin("Pair Child Telegram phone number first").show();
+            return;
+        }
+        String reqId = SafetyProtocolMessage.newRequestId();
+        lastPendingRequestId = reqId;
+        SafetyProtocolMessage req = new SafetyProtocolMessage(
+                SafetyProtocolMessage.TAG_REQ,
+                reqId,
+                SafetyProtocolMessage.ACTION_PING,
+                cfg.getDeviceId(),
+                "",
+                System.currentTimeMillis(),
+                new JSONObject()
+        );
+        TelegramSafetyTransceiver.getInstance().sendProtocolMessage(cfg.getPairedPeerUserId(), req, true, false, true);
+        if (testStatusValueView != null) {
+            testStatusValueView.setText("Sent · Waiting ACK");
+            testStatusValueView.setTextColor(0xFFEA580C);
+        }
+        BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Sent Consent Test. Child must tap Allow.").show();
+    }
+
+    private void showRateLimitPicker(Context context) {
+        final String[] opts = {
+                "Strict (30s cooldown · 2/min)",
+                "Balanced (15s cooldown · 4/min)",
+                "Relaxed (10s cooldown · 8/min)"
+        };
+        final int[] cooldowns = { 30, 15, 10 };
+        final int[] maxReqs = { 2, 4, 8 };
+
+        AlertDialog.Builder b = new AlertDialog.Builder(context);
+        b.setTitle("Anti-Spam Rate Limit");
+        b.setItems(opts, (dialog, which) -> {
+            FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+            cfg.setCooldownSeconds(cooldowns[which]);
+            cfg.setMaxRequestsPerMinute(maxReqs[which]);
+            refreshUi(context);
+        });
+        showDialog(b.create());
+    }
+
+    private void confirmUnpair(Context context) {
+        AlertDialog.Builder b = new AlertDialog.Builder(context);
+        b.setTitle("Unpair Device?");
+        b.setMessage("Clears the paired Telegram user ID and stops any active consented session.");
+        b.setPositiveButton("Unpair", (dialog, which) -> {
+            ConsentSessionManager.getInstance().stopActiveSession(true);
+            FamilySafetyConfig.getInstance().unpair();
+            refreshUi(context);
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Device unpaired").show();
+        });
+        b.setNegativeButton("Cancel", null);
+        showDialog(b.create());
+    }
+
+    private void refreshUi(Context context) {
+        FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+        String role = cfg.getRole();
+        boolean paused = cfg.isPaused();
+        long peerId = cfg.getPairedPeerUserId();
+
+        if (heroPill != null) {
+            GradientDrawable pillBg = new GradientDrawable();
+            pillBg.setCornerRadius(AndroidUtilities.dp(12));
+            if (FamilySafetyConfig.ROLE_NONE.equals(role)) {
+                heroPill.setText("Setup Required");
+                heroPill.setTextColor(0xFFC2410C);
+                pillBg.setColor(0x1FF97316);
+            } else if (paused) {
+                heroPill.setText("Paused by User");
+                heroPill.setTextColor(0xFFEA580C);
+                pillBg.setColor(0x1FF97316);
+            } else if (peerId != 0L) {
+                heroPill.setText("● Direct Message Mode Ready");
+                heroPill.setTextColor(0xFF15803D);
+                pillBg.setColor(0x1F22C55E);
+            } else {
+                heroPill.setText("Waiting for Phone Pairing");
+                heroPill.setTextColor(0xFF2563EB);
+                pillBg.setColor(0x1F3390EC);
+            }
+            heroPill.setBackground(pillBg);
+        }
+
+        if (heroSub != null) {
+            heroSub.setText("100% transparent consent gate. Sensitive requests show Allow / Deny notifications and log all actions locally.");
+        }
+
+        if (roleValueView != null) {
+            String roleStr = FamilySafetyConfig.ROLE_PARENT.equals(role) ? "Parent"
+                    : (FamilySafetyConfig.ROLE_CHILD.equals(role) ? "Child" : "Off");
+            roleValueView.setText(roleStr);
+        }
+
+        if (pairedPeerValueView != null) {
+            if (peerId == 0L) {
+                pairedPeerValueView.setText("Not paired");
+                pairedPeerValueView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+            } else {
+                String label = !TextUtils.isEmpty(cfg.getPairedPeerName()) ? cfg.getPairedPeerName() : ("ID " + peerId);
+                if (!TextUtils.isEmpty(cfg.getPairedPeerPhone())) {
+                    label += " (" + cfg.getPairedPeerPhone() + ")";
+                }
+                pairedPeerValueView.setText(label);
+                pairedPeerValueView.setTextColor(0xFF16A34A);
+            }
+        }
+
+        if (pauseSwitch != null) {
+            pauseSwitch.setChecked(paused);
+        }
+
+        if (stopActiveSessionRow != null) {
+            boolean hasActive = ConsentSessionManager.getInstance().hasAnyActiveSession();
+            stopActiveSessionRow.setText(hasActive ? "Tap to Stop" : "None active");
+            stopActiveSessionRow.setTextColor(hasActive ? 0xFFDC2626
+                    : Theme.getColor(Theme.key_windowBackgroundWhiteGrayText2));
+        }
+
+        if (rateLimitValueView != null) {
+            rateLimitValueView.setText(cfg.getCooldownSeconds() + "s · " + cfg.getMaxRequestsPerMinute() + "/min");
+        }
+    }
+
+    @Override
+    public void onAckReceived(String requestId) {
+        if (!requestId.equals(lastPendingRequestId)) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (testStatusValueView != null) {
+                testStatusValueView.setText("Child Online · Prompt Shown");
+                testStatusValueView.setTextColor(0xFF2563EB);
+            }
+        });
+    }
+
+    @Override
+    public void onResponseReceived(SafetyProtocolMessage responseMsg) {
+        if (responseMsg == null || !responseMsg.requestId.equals(lastPendingRequestId)) {
+            return;
+        }
+        String status = responseMsg.payload.optString("status", "");
+        AndroidUtilities.runOnUIThread(() -> {
+            if (testStatusValueView != null) {
+                if ("allowed".equals(status)) {
+                    testStatusValueView.setText("Allowed ✓");
+                    testStatusValueView.setTextColor(0xFF16A34A);
+                } else if ("denied".equals(status)) {
+                    testStatusValueView.setText("Denied by Child");
+                    testStatusValueView.setTextColor(0xFFEA580C);
+                } else if ("rate_limited".equals(status)) {
+                    testStatusValueView.setText("Rate-Limited");
+                    testStatusValueView.setTextColor(0xFFDC2626);
+                } else {
+                    testStatusValueView.setText(status);
+                    testStatusValueView.setTextColor(0xFF6B7280);
+                }
+            }
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.info, "Child response: " + status).show();
+        });
+    }
+
+    @Override
+    public void onRequestTimedOutOffline(String requestId) {
+        if (!requestId.equals(lastPendingRequestId)) {
+            return;
+        }
+        AndroidUtilities.runOnUIThread(() -> {
+            if (testStatusValueView != null) {
+                testStatusValueView.setText("Child Offline (Revoked)");
+                testStatusValueView.setTextColor(0xFFDC2626);
+            }
+            BulletinFactory.of(this).createErrorBulletin("Child offline — expired request deleted for everyone").show();
+        });
+    }
+
+    private static boolean hasPostNotifications(Context ctx) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return true;
+        }
+        return ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestNotificationPermissionIfNeeded(Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && !hasPostNotifications(ctx)
+                && getParentActivity() != null) {
+            getParentActivity().requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, 9641);
+        } else {
+            BulletinFactory.of(this).createSimpleBulletin(R.raw.contact_check, "Notification permission already granted").show();
+        }
+    }
+
+    private static LinearLayout createEdgeSection(Context context) {
+        LinearLayout section = new LinearLayout(context);
+        section.setOrientation(LinearLayout.VERTICAL);
+        section.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundWhite));
+        return section;
+    }
+
+    private static void addShadowSection(LinearLayout root, Context context) {
+        ShadowSectionCell shadow = new ShadowSectionCell(context);
+        shadow.setBackgroundDrawable(Theme.getThemedDrawableByKey(context, R.drawable.greydivider, Theme.key_windowBackgroundGrayShadow));
+        root.addView(shadow, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    private static void addInfo(LinearLayout root, Context context, String text) {
+        TextInfoPrivacyCell info = new TextInfoPrivacyCell(context);
+        info.setText(text);
+        info.setBackgroundColor(Theme.getColor(Theme.key_windowBackgroundGray));
+        root.addView(info, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+
+    private static TextView addIconRow(
+            LinearLayout section,
+            Context context,
+            int iconRes,
+            String title,
+            String value,
+            boolean withDivider,
+            Runnable onClick) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(12), AndroidUtilities.dp(20), AndroidUtilities.dp(12));
+        row.setBackground(Theme.getSelectorDrawable(false));
+        row.setOnClickListener(v -> onClick.run());
+
+        ImageView iv = new ImageView(context);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(Theme.getColor(Theme.key_windowBackgroundWhiteGrayIcon));
+        row.addView(iv, LayoutHelper.createLinear(24, 24, 0, 0, 18, 0));
+
+        TextView tvTitle = new TextView(context);
+        tvTitle.setText(title);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        tvTitle.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
+        row.addView(tvTitle, LayoutHelper.createLinear(0, LayoutHelper.WRAP_CONTENT, 1f, 0, 0, 8, 0));
+
+        TextView tvVal = new TextView(context);
+        tvVal.setText(value);
+        tvVal.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 14);
+        tvVal.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteValueText));
+        tvVal.setSingleLine(true);
+        row.addView(tvVal, LayoutHelper.createLinear(LayoutHelper.WRAP_CONTENT, LayoutHelper.WRAP_CONTENT));
+
+        section.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        if (withDivider) {
+            View div = new View(context);
+            div.setBackgroundColor(Theme.getColor(Theme.key_divider));
+            section.addView(div, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 1, 62, 0, 0, 0));
+        }
+        return tvVal;
+    }
+
+    private static void addDangerRow(LinearLayout section, Context context, String title, Runnable onClick) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(AndroidUtilities.dp(20), AndroidUtilities.dp(14), AndroidUtilities.dp(20), AndroidUtilities.dp(14));
+        row.setBackground(Theme.getSelectorDrawable(false));
+        row.setOnClickListener(v -> onClick.run());
+
+        TextView tv = new TextView(context);
+        tv.setText(title);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f);
+        tv.setTextColor(Theme.getColor(Theme.key_text_RedRegular));
+        row.addView(tv, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+        section.addView(row, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
+    }
+}

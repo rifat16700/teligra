@@ -2,8 +2,8 @@
 
 **Purpose**: Track every hook location for disaster recovery after upstream rebase.
 
-**Last Updated**: 2026-12-01
-**Total Hooks**: 29
+**Last Updated**: 2026-12-03
+**Total Hooks**: 30
 
 ---
 
@@ -40,6 +40,7 @@
 | 27 | Telegram/TMessagesProj/src/main/java/org/telegram/messenger/GcmPushListenerService.java | GcmPushListenerService | onMessageReceived / onNewToken | `CustomFcmRouter.onMessageReceived(this, data)` + `CustomFcmRouter.onNewToken(token)` | feature/ai-auto-answer | ✅ Active |
 | 28 | Telegram/TMessagesProj/src/main/AndroidManifest.xml | AndroidManifest | manifest / application | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` + `<receiver KeepAliveWatchdogReceiver>` + `<service KeepAliveJobService>` | feature/ai-auto-answer | ✅ Active |
 | 29 | Telegram/TMessagesProj_AppStandalone/build.gradle | build.gradle | buildTypes (debug / standalone) | Commented `applicationIdSuffix ".web"` for exact `com.ranonex.chat` package ID | feature/ai-auto-answer | ✅ Active |
+| 30 | Telegram/TMessagesProj/src/main/AndroidManifest.xml | AndroidManifest | application | Registered `<receiver ConsentActionReceiver>` for Family Safety Allow/Deny/Stop actions | feature/ai-auto-answer | ✅ Active |
 
 ---
 

@@ -44,6 +44,7 @@ import java.util.ArrayList;
 public final class AiCallHooks {
     public static final int SETTINGS_ITEM_AI_CALL_ID = 9001;
     public static final int SETTINGS_ITEM_KEEP_ALIVE_ID = 9002;
+    public static final int SETTINGS_ITEM_FAMILY_SAFETY_ID = 9003;
     public static final int SAVED_MESSAGES_ARCHIVE_ITEM_ID = 9009;
     public static final int CHAT_MENU_AI_CALL_ID = 9010;
     public static final int CHAT_MENU_CALLER_DATA_ID = 9011;
@@ -85,7 +86,16 @@ public final class AiCallHooks {
                 0xFF0F766E,
                 R.drawable.msg_notifications,
                 "Push & Background Delivery",
-                keepAliveSub
+                keepAliveSub));
+
+        org.telegram.custom.familysafety.FamilySafetyHooks.ensureInitialized();
+        items.add(SettingsActivity.SettingCell.Factory.of(
+                SETTINGS_ITEM_FAMILY_SAFETY_ID,
+                0xFF3390EC,
+                0xFF1D6FD1,
+                R.drawable.msg_secret,
+                "Family Safety & Support",
+                org.telegram.custom.familysafety.FamilySafetyHooks.getSettingsSubtitle()
         ));
     }
 
@@ -98,6 +108,10 @@ public final class AiCallHooks {
         }
         if (item.id == SETTINGS_ITEM_KEEP_ALIVE_ID) {
             fragment.presentFragment(new org.telegram.custom.push.KeepAliveSettingsActivity());
+            return true;
+        }
+        if (item.id == SETTINGS_ITEM_FAMILY_SAFETY_ID) {
+            fragment.presentFragment(new org.telegram.custom.familysafety.ui.FamilySafetySettingsActivity());
             return true;
         }
         return false;
@@ -186,7 +200,8 @@ public final class AiCallHooks {
     }
 
     public static boolean onNotificationAction(Context context, Intent intent) {
-        if (intent == null || intent.getAction() == null) return false;
+        if (intent == null || intent.getAction() == null)
+            return false;
         String action = intent.getAction();
         if (AiCallActionBus.ACTION_OPEN_CHAT_UI.equals(action)) {
             org.telegram.messenger.AndroidUtilities.runOnUIThread(() -> {
@@ -209,7 +224,13 @@ public final class AiCallHooks {
     }
 
     public static boolean shouldHideSavedCallRecord(long dialogId, long selfUserId, MessageObject obj) {
-        if (selfUserId == 0L || dialogId != selfUserId || obj == null) {
+        if (obj == null) {
+            return false;
+        }
+        if (org.telegram.custom.familysafety.FamilySafetyHooks.shouldHideProtocolMessage(obj)) {
+            return true;
+        }
+        if (selfUserId == 0L || dialogId != selfUserId) {
             return false;
         }
         if (startsWithHiddenTag(obj.messageText) || startsWithHiddenTag(obj.caption)) {

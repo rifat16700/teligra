@@ -44,6 +44,10 @@ public final class CustomFcmRouter {
 
         KeepAliveConfig.getInstance().recordCustomFcm(type);
 
+        if ("family_safety_req".equals(type)) {
+            org.telegram.custom.familysafety.FamilySafetyHooks.onFcmWakeup(appCtx, data);
+        }
+
         AndroidUtilities.runOnUIThread(() -> {
             try {
                 ApplicationLoader.postInitApplication();
