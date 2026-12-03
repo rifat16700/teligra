@@ -281,7 +281,7 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
 
     @Override
     @SuppressWarnings("unchecked")
-    public void didReceiveNotification(int id, int account, Object... args) {
+    public void didReceivedNotification(int id, int account, Object... args) {
         if (id == NotificationCenter.didReceiveNewMessages) {
             if (args == null || args.length < 2) {
                 return;
