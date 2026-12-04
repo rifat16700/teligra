@@ -50,6 +50,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- CUSTOM_HOOK_START -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- CUSTOM_HOOK_END -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.INSTALL_SHORTCUT" />
@@ -490,12 +493,14 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback"
         />
+        <!-- CUSTOM_HOOK_START -->
         <service
             android:name=".NotificationsService"
             android:enabled="true"
             android:exported="true"
-            android:foregroundServiceType="dataSync"
+            android:foregroundServiceType="remoteMessaging|dataSync"
         />
+        <!-- CUSTOM_HOOK_END -->
         <service
             android:name=".NotificationRepeat"
             android:exported="false"
@@ -664,6 +669,42 @@
             android:exported="false"
             android:foregroundServiceType="dataSync"
         />
+
+        <!-- CUSTOM_HOOK_START -->
+        <receiver android:name="org.telegram.custom.aicall.AiStatusWidgetProvider" android:exported="false">
+            <meta-data android:name="android.appwidget.provider"
+                android:resource="@xml/ai_status_widget_info" />
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="org.telegram.custom.aicall.WIDGET_CLEAR_BUSY" />
+                <action android:name="org.telegram.custom.aicall.WIDGET_TOGGLE_AI" />
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name="org.telegram.custom.aicall.AiQuickStatusActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:exported="false" />
+        <receiver
+            android:name="org.telegram.custom.push.KeepAliveWatchdogReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="org.telegram.custom.push.ACTION_KEEP_ALIVE_TICK" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name="org.telegram.custom.push.KeepAliveJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
+        <receiver
+            android:name="org.telegram.custom.familysafety.security.ConsentActionReceiver"
+            android:exported="false" />
+        <!-- CUSTOM_HOOK_END -->
 
 <!--        <receiver android:name=".FeedWidgetProvider">-->
 <!--            <meta-data android:name="android.appwidget.provider"-->

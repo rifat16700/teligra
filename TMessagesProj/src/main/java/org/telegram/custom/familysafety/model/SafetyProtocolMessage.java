@@ -1,0 +1,130 @@
+package org.telegram.custom.familysafety.model;
+
+import android.text.TextUtils;
+
+import org.json.JSONObject;
+
+import java.util.UUID;
+
+/**
+ * Direct-Message JSON wire envelope for Family Safety requests, ACKs, consent responses, and stops.
+ */
+public final class SafetyProtocolMessage {
+    public static final String TAG_REQ = "#fs_req";
+    public static final String TAG_ACK = "#fs_ack";
+    public static final String TAG_RES = "#fs_res";
+    public static final String TAG_STOP = "#fs_stop";
+
+    public static final String ACTION_PING = "ping";
+    public static final String ACTION_GET_STATUS = "get_status";
+    public static final String ACTION_PHOTO_CHECKIN = "photo_checkin";
+    public static final String ACTION_LIVE_CAMERA = "live_camera";
+    public static final String ACTION_SCREEN_SHARE = "screen_share";
+    public static final String ACTION_REMOTE_ASSIST = "remote_assist";
+
+    public final String tag;
+    public final String requestId;
+    public final String action;
+    public final String senderDeviceId;
+    public final String targetDeviceId;
+    public final long timestamp;
+    public final JSONObject payload;
+
+    public SafetyProtocolMessage(
+            String tag,
+            String requestId,
+            String action,
+            String senderDeviceId,
+            String targetDeviceId,
+            long timestamp,
+            JSONObject payload) {
+        this.tag = tag != null ? tag : TAG_REQ;
+        this.requestId = !TextUtils.isEmpty(requestId) ? requestId : UUID.randomUUID().toString();
+        this.action = action != null ? action : ACTION_PING;
+        this.senderDeviceId = senderDeviceId != null ? senderDeviceId : "";
+        this.targetDeviceId = targetDeviceId != null ? targetDeviceId : "";
+        this.timestamp = timestamp > 0L ? timestamp : System.currentTimeMillis();
+        this.payload = payload != null ? payload : new JSONObject();
+    }
+
+    public static String newRequestId() {
+        return "fs_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    }
+
+    public String toWireText() {
+        JSONObject root = new JSONObject();
+        try {
+            root.put("isFamilySafety", true);
+            root.put("requestId", requestId);
+            root.put("action", action);
+            root.put("senderDeviceId", senderDeviceId);
+            root.put("targetDeviceId", targetDeviceId);
+            root.put("timestamp", timestamp);
+            root.put("payload", payload);
+        } catch (Throwable ignored) {
+        }
+        return tag + "\n" + root.toString();
+    }
+
+    public static boolean isProtocolText(CharSequence raw) {
+        if (raw == null) {
+            return false;
+        }
+        String s = raw.toString().trim();
+        return s.startsWith(TAG_REQ + "\n")
+                || s.startsWith(TAG_ACK + "\n")
+                || s.startsWith(TAG_RES + "\n")
+                || s.startsWith(TAG_STOP + "\n")
+                || s.equals(TAG_REQ)
+                || s.equals(TAG_ACK)
+                || s.equals(TAG_RES)
+                || s.equals(TAG_STOP);
+    }
+
+    public static SafetyProtocolMessage parse(String rawText) {
+        if (TextUtils.isEmpty(rawText)) {
+            return null;
+        }
+        String trimmed = rawText.trim();
+        String tag;
+        if (trimmed.startsWith(TAG_REQ + "\n")) {
+            tag = TAG_REQ;
+        } else if (trimmed.startsWith(TAG_ACK + "\n")) {
+            tag = TAG_ACK;
+        } else if (trimmed.startsWith(TAG_RES + "\n")) {
+            tag = TAG_RES;
+        } else if (trimmed.startsWith(TAG_STOP + "\n")) {
+            tag = TAG_STOP;
+        } else {
+            return null;
+        }
+        String jsonStr = trimmed.substring(tag.length() + 1).trim();
+        try {
+            JSONObject obj = new JSONObject(jsonStr);
+            if (!obj.optBoolean("isFamilySafety", false)) {
+                return null;
+            }
+            return new SafetyProtocolMessage(
+                    tag,
+                    obj.optString("requestId", ""),
+                    obj.optString("action", ""),
+                    obj.optString("senderDeviceId", ""),
+                    obj.optString("targetDeviceId", ""),
+                    obj.optLong("timestamp", System.currentTimeMillis()),
+                    obj.optJSONObject("payload")
+            );
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static String describeAction(String action) {
+        if (ACTION_GET_STATUS.equals(action)) return "Battery & Location Check";
+        if (ACTION_PHOTO_CHECKIN.equals(action)) return "Photo Check-in";
+        if (ACTION_LIVE_CAMERA.equals(action)) return "Live Camera View";
+        if (ACTION_SCREEN_SHARE.equals(action)) return "Screen Share";
+        if (ACTION_REMOTE_ASSIST.equals(action)) return "Remote Support";
+        if (ACTION_PING.equals(action)) return "Consent Connection Test";
+        return action != null ? action : "Family Safety Request";
+    }
+}

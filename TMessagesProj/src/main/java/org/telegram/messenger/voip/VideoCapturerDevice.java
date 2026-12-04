@@ -191,6 +191,10 @@ public class VideoCapturerDevice {
                 }
                 String cameraName = names[index];
                 if (videoCapturer == null) {
+                    // CUSTOM_HOOK_START
+                    videoCapturer = org.telegram.custom.aicall.AiCallHooks.createAiVideoCapturerIfActive();
+                    if (videoCapturer == null)
+                    // CUSTOM_HOOK_END
                     videoCapturer = enumerator.createCapturer(cameraName, new CameraVideoCapturer.CameraEventsHandler() {
                         @Override
                         public void onCameraError(String errorDescription) {

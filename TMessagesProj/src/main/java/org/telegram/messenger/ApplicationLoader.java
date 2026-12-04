@@ -376,6 +376,9 @@ public class ApplicationLoader extends Application {
     });
 
     public static void startPushService() {
+        // CUSTOM_HOOK_START
+        if (org.telegram.custom.push.KeepAliveController.onStartPushService(applicationContext)) return;
+        // CUSTOM_HOOK_END
         SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
         boolean enabled;
         if (preferences.contains("pushService")) {

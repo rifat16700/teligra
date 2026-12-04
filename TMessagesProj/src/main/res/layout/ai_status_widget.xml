@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/ai_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingLeft="10dp"
+    android:paddingTop="8dp"
+    android:paddingRight="10dp"
+    android:paddingBottom="8dp">
+
+    <LinearLayout
+        android:id="@+id/ai_widget_toggle_pill"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:background="@drawable/ai_widget_btn_secondary"
+        android:gravity="center"
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp">
+
+        <TextView
+            android:id="@+id/ai_widget_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:text="○ AI OFF"
+            android:textColor="#94A3B8"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/ai_widget_status_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:paddingLeft="8dp"
+        android:paddingRight="8dp"
+        android:singleLine="true"
+        android:text="Tap 🎤 or ⌨ to set busy time"
+        android:textColor="#D6E2EE"
+        android:textSize="12.5sp" />
+
+    <TextView
+        android:id="@+id/ai_widget_btn_voice"
+        android:layout_width="38dp"
+        android:layout_height="34dp"
+        android:layout_marginRight="6dp"
+        android:background="@drawable/ai_widget_btn_primary"
+        android:gravity="center"
+        android:singleLine="true"
+        android:text="🎤"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp" />
+
+    <TextView
+        android:id="@+id/ai_widget_btn_text"
+        android:layout_width="38dp"
+        android:layout_height="34dp"
+        android:background="@drawable/ai_widget_btn_secondary"
+        android:gravity="center"
+        android:singleLine="true"
+        android:text="⌨"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp" />
+</LinearLayout>
