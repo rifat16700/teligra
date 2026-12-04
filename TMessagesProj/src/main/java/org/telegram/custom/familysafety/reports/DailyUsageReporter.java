@@ -261,14 +261,19 @@ public final class DailyUsageReporter {
         long peerId = cfg.getPairedPeerUserId();
         if (peerId != 0L) {
             String rid = !TextUtils.isEmpty(requestId) ? requestId : SafetyProtocolMessage.newRequestId();
+            JSONObject payload = report.toJson();
+            try {
+                payload.put("isReply", true);
+            } catch (Throwable ignored) {
+            }
             SafetyProtocolMessage msg = new SafetyProtocolMessage(
-                    SafetyProtocolMessage.TAG_RES,
+                    SafetyProtocolMessage.TAG_USAGE,
                     rid,
                     SafetyProtocolMessage.ACTION_USAGE_SUMMARY,
                     cfg.getDeviceId(),
                     "",
                     System.currentTimeMillis(),
-                    report.toJson()
+                    payload
             );
             TelegramSafetyTransceiver.getInstance().sendProtocolMessage(peerId, msg, false, true, false);
         }

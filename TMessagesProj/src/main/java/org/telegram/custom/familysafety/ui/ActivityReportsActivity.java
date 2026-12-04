@@ -215,7 +215,7 @@ public class ActivityReportsActivity extends BaseFragment
         FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
         if (cfg.isParentDevice() && cfg.getPairedPeerUserId() != 0L) {
             SafetyProtocolMessage req = new SafetyProtocolMessage(
-                    SafetyProtocolMessage.TAG_REQ,
+                    SafetyProtocolMessage.TAG_USAGE,
                     SafetyProtocolMessage.newRequestId(),
                     SafetyProtocolMessage.ACTION_GET_USAGE_SUMMARY,
                     cfg.getDeviceId(),
@@ -268,7 +268,7 @@ public class ActivityReportsActivity extends BaseFragment
         } catch (Throwable ignored) {
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_POLICY,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_POLICY_SYNC,
                 cfg.getDeviceId(),

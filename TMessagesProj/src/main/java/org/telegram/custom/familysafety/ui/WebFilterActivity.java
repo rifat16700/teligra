@@ -322,7 +322,7 @@ public class WebFilterActivity extends BaseFragment implements ChildPolicyStore.
         } catch (Throwable ignored) {
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_WEB,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_POLICY_SYNC,
                 cfg.getDeviceId(),

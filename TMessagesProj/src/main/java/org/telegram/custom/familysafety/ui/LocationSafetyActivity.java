@@ -208,7 +208,7 @@ public class LocationSafetyActivity extends BaseFragment implements SafeZoneStor
             return;
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_LOC,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_GET_LOCATION,
                 cfg.getDeviceId(),

@@ -4,18 +4,41 @@ import android.text.TextUtils;
 
 import org.json.JSONObject;
 
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * Direct-Message JSON wire envelope for Family Safety requests, ACKs, consent responses, and stops.
  */
 public final class SafetyProtocolMessage {
+    public static final String TAG_PREFIX = "#fs_";
+
     public static final String TAG_REQ = "#fs_req";
     public static final String TAG_ACK = "#fs_ack";
     public static final String TAG_RES = "#fs_res";
     public static final String TAG_STOP = "#fs_stop";
 
+    public static final String TAG_PAIR = "#fs_pair";
+    public static final String TAG_STATUS = "#fs_status";
+    public static final String TAG_POLICY = "#fs_policy";
+    public static final String TAG_APP = "#fs_app";
+    public static final String TAG_DOWNTIME = "#fs_downtime";
+    public static final String TAG_WEB = "#fs_web";
+    public static final String TAG_LOC = "#fs_loc";
+    public static final String TAG_USAGE = "#fs_usage";
+    public static final String TAG_NOTIF = "#fs_notif";
+    public static final String TAG_SOS = "#fs_sos";
+
+    private static final Set<String> VALID_TAGS = new HashSet<>(Arrays.asList(
+            TAG_REQ, TAG_ACK, TAG_RES, TAG_STOP,
+            TAG_PAIR, TAG_STATUS, TAG_POLICY, TAG_APP, TAG_DOWNTIME,
+            TAG_WEB, TAG_LOC, TAG_USAGE, TAG_NOTIF, TAG_SOS
+    ));
+
     public static final String ACTION_PING = "ping";
+    public static final String ACTION_PAIR_HANDSHAKE = "pair_handshake";
     public static final String ACTION_GET_STATUS = "get_status";
     public static final String ACTION_PHOTO_CHECKIN = "photo_checkin";
     public static final String ACTION_LIVE_CAMERA = "live_camera";
@@ -75,19 +98,31 @@ public final class SafetyProtocolMessage {
         return tag + "\n" + root.toString();
     }
 
+    public static boolean isValidTag(String tag) {
+        return tag != null && VALID_TAGS.contains(tag);
+    }
+
+    public static String tagForAction(String action) {
+        if (ACTION_PAIR_HANDSHAKE.equals(action)) return TAG_PAIR;
+        if (ACTION_GET_STATUS.equals(action)) return TAG_STATUS;
+        if (ACTION_POLICY_SYNC.equals(action)) return TAG_POLICY;
+        if (ACTION_APP_BLOCK_TOGGLE.equals(action)) return TAG_APP;
+        if (ACTION_DOWNTIME_SYNC.equals(action)) return TAG_DOWNTIME;
+        if (ACTION_GET_LOCATION.equals(action) || ACTION_LOCATION_UPDATE.equals(action)) return TAG_LOC;
+        if (ACTION_GET_USAGE_SUMMARY.equals(action) || ACTION_USAGE_SUMMARY.equals(action)) return TAG_USAGE;
+        if (ACTION_NOTIF_ALERT.equals(action)) return TAG_NOTIF;
+        if (ACTION_SOS_ALERT.equals(action)) return TAG_SOS;
+        return TAG_REQ;
+    }
+
     public static boolean isProtocolText(CharSequence raw) {
         if (raw == null) {
             return false;
         }
         String s = raw.toString().trim();
-        return s.startsWith(TAG_REQ + "\n")
-                || s.startsWith(TAG_ACK + "\n")
-                || s.startsWith(TAG_RES + "\n")
-                || s.startsWith(TAG_STOP + "\n")
-                || s.equals(TAG_REQ)
-                || s.equals(TAG_ACK)
-                || s.equals(TAG_RES)
-                || s.equals(TAG_STOP);
+        int nl = s.indexOf('\n');
+        String firstLine = (nl >= 0 ? s.substring(0, nl) : s).trim();
+        return VALID_TAGS.contains(firstLine);
     }
 
     public static SafetyProtocolMessage parse(String rawText) {
@@ -95,19 +130,15 @@ public final class SafetyProtocolMessage {
             return null;
         }
         String trimmed = rawText.trim();
-        String tag;
-        if (trimmed.startsWith(TAG_REQ + "\n")) {
-            tag = TAG_REQ;
-        } else if (trimmed.startsWith(TAG_ACK + "\n")) {
-            tag = TAG_ACK;
-        } else if (trimmed.startsWith(TAG_RES + "\n")) {
-            tag = TAG_RES;
-        } else if (trimmed.startsWith(TAG_STOP + "\n")) {
-            tag = TAG_STOP;
-        } else {
+        int nl = trimmed.indexOf('\n');
+        if (nl <= 0) {
             return null;
         }
-        String jsonStr = trimmed.substring(tag.length() + 1).trim();
+        String tag = trimmed.substring(0, nl).trim();
+        if (!VALID_TAGS.contains(tag)) {
+            return null;
+        }
+        String jsonStr = trimmed.substring(nl + 1).trim();
         try {
             JSONObject obj = new JSONObject(jsonStr);
             if (!obj.optBoolean("isFamilySafety", false)) {
@@ -134,6 +165,7 @@ public final class SafetyProtocolMessage {
         if (ACTION_SCREEN_SHARE.equals(action)) return "Screen Share";
         if (ACTION_REMOTE_ASSIST.equals(action)) return "Remote Support";
         if (ACTION_PING.equals(action)) return "Consent Connection Test";
+        if (ACTION_PAIR_HANDSHAKE.equals(action)) return "Device Pairing Handshake";
         if (ACTION_POLICY_SYNC.equals(action)) return "Child Safety Policy Update";
         if (ACTION_APP_BLOCK_TOGGLE.equals(action)) return "App Block / Unblock Update";
         if (ACTION_DOWNTIME_SYNC.equals(action)) return "Downtime Schedule Update";

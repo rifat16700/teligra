@@ -127,14 +127,19 @@ public class ChildNotificationMonitorService extends NotificationListenerService
         );
         SafetyAlertStore.getInstance().addAlert(item);
 
+        org.json.JSONObject payload = item.toJson();
+        try {
+            payload.put("isReply", true);
+        } catch (Throwable ignored) {
+        }
         SafetyProtocolMessage msg = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_RES,
+                SafetyProtocolMessage.TAG_NOTIF,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_NOTIF_ALERT,
                 cfg.getDeviceId(),
                 "",
                 System.currentTimeMillis(),
-                item.toJson()
+                payload
         );
         TelegramSafetyTransceiver.getInstance().sendProtocolMessage(peerId, msg, false, true, false);
     }

@@ -161,14 +161,19 @@ public class SafetyLocationService extends Service {
         long peerId = cfg.getPairedPeerUserId();
         if (peerId != 0L) {
             String rid = requestId != null && !requestId.isEmpty() ? requestId : SafetyProtocolMessage.newRequestId();
+            JSONObject payload = snap.toJson();
+            try {
+                payload.put("isReply", true);
+            } catch (Throwable ignored) {
+            }
             SafetyProtocolMessage msg = new SafetyProtocolMessage(
-                    SafetyProtocolMessage.TAG_RES,
+                    SafetyProtocolMessage.TAG_LOC,
                     rid,
                     SafetyProtocolMessage.ACTION_LOCATION_UPDATE,
                     cfg.getDeviceId(),
                     "",
                     System.currentTimeMillis(),
-                    snap.toJson()
+                    payload
             );
             TelegramSafetyTransceiver.getInstance().sendProtocolMessage(peerId, msg, false, true, false);
         }
@@ -190,11 +195,12 @@ public class SafetyLocationService extends Service {
         if (peerId != 0L) {
             JSONObject payload = snap.toJson();
             try {
+                payload.put("isReply", true);
                 payload.put("deviceName", cfg.getDeviceName());
             } catch (Throwable ignored) {
             }
             SafetyProtocolMessage sos = new SafetyProtocolMessage(
-                    SafetyProtocolMessage.TAG_RES,
+                    SafetyProtocolMessage.TAG_SOS,
                     SafetyProtocolMessage.newRequestId(),
                     SafetyProtocolMessage.ACTION_SOS_ALERT,
                     cfg.getDeviceId(),
@@ -302,14 +308,19 @@ public class SafetyLocationService extends Service {
     }
 
     private static void sendLocationPacket(long peerId, String deviceId, SafeZoneStore.LocationSnapshot snap) {
+        JSONObject payload = snap.toJson();
+        try {
+            payload.put("isReply", true);
+        } catch (Throwable ignored) {
+        }
         SafetyProtocolMessage msg = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_RES,
+                SafetyProtocolMessage.TAG_LOC,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_LOCATION_UPDATE,
                 deviceId,
                 "",
                 System.currentTimeMillis(),
-                snap.toJson()
+                payload
         );
         TelegramSafetyTransceiver.getInstance().sendProtocolMessage(peerId, msg, false, true, false);
     }
@@ -326,8 +337,8 @@ public class SafetyLocationService extends Service {
 
         Notification notif = new NotificationCompat.Builder(this, AppMonitorService.CHANNEL_GUARD)
                 .setSmallIcon(R.drawable.notification)
-                .setContentTitle("Family Safety Location Active")
-                .setContentText("Safety location & Safe Zone alerts active")
+                .setContentTitle("App IS Running")
+                .setContentText("nenogram is active connection with you")
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)

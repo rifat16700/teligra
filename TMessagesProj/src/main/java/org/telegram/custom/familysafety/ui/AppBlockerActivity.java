@@ -325,7 +325,7 @@ public class AppBlockerActivity extends BaseFragment implements ChildPolicyStore
         } catch (Throwable ignored) {
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_APP,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_APP_BLOCK_TOGGLE,
                 cfg.getDeviceId(),
@@ -349,7 +349,7 @@ public class AppBlockerActivity extends BaseFragment implements ChildPolicyStore
         } catch (Throwable ignored) {
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_DOWNTIME,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_DOWNTIME_SYNC,
                 cfg.getDeviceId(),
@@ -372,7 +372,7 @@ public class AppBlockerActivity extends BaseFragment implements ChildPolicyStore
         } catch (Throwable ignored) {
         }
         SafetyProtocolMessage req = new SafetyProtocolMessage(
-                SafetyProtocolMessage.TAG_REQ,
+                SafetyProtocolMessage.TAG_POLICY,
                 SafetyProtocolMessage.newRequestId(),
                 SafetyProtocolMessage.ACTION_POLICY_SYNC,
                 cfg.getDeviceId(),

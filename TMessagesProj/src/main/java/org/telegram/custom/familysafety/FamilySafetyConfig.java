@@ -34,6 +34,12 @@ public final class FamilySafetyConfig {
     private static final String KEY_PAUSED = "fs_paused";
     private static final String KEY_COOLDOWN_SECONDS = "fs_cooldown_sec";
     private static final String KEY_MAX_REQ_PER_MIN = "fs_max_req_per_min";
+    private static final String KEY_CHILD_SETUP_DONE = "fs_child_setup_done";
+    private static final String KEY_CHILD_BATTERY = "fs_child_battery";
+    private static final String KEY_CHILD_GUARD_ON = "fs_child_guard_on";
+    private static final String KEY_CHILD_VPN_ON = "fs_child_vpn_on";
+    private static final String KEY_CHILD_LOC_ON = "fs_child_loc_on";
+    private static final String KEY_CHILD_LAST_SEEN_MS = "fs_child_last_seen_ms";
 
     public static final int DEFAULT_COOLDOWN_SECONDS = 15;
     public static final int DEFAULT_MAX_REQ_PER_MIN = 4;
@@ -140,8 +146,52 @@ public final class FamilySafetyConfig {
                 .remove(KEY_PAIRED_USER_ID)
                 .remove(KEY_PAIRED_PHONE)
                 .remove(KEY_PAIRED_NAME)
+                .remove(KEY_CHILD_SETUP_DONE)
+                .remove(KEY_CHILD_BATTERY)
+                .remove(KEY_CHILD_GUARD_ON)
+                .remove(KEY_CHILD_VPN_ON)
+                .remove(KEY_CHILD_LOC_ON)
+                .remove(KEY_CHILD_LAST_SEEN_MS)
                 .putBoolean(KEY_PAUSED, false)
                 .apply();
+    }
+
+    public boolean isChildSetupDone() {
+        return prefs.getBoolean(KEY_CHILD_SETUP_DONE, false);
+    }
+
+    public void setChildSetupDone(boolean done) {
+        prefs.edit().putBoolean(KEY_CHILD_SETUP_DONE, done).apply();
+    }
+
+    public void saveChildStatus(int batteryPercent, boolean guardOn, boolean vpnOn, boolean locOn, long updatedAtMs) {
+        prefs.edit()
+                .putInt(KEY_CHILD_BATTERY, batteryPercent)
+                .putBoolean(KEY_CHILD_GUARD_ON, guardOn)
+                .putBoolean(KEY_CHILD_VPN_ON, vpnOn)
+                .putBoolean(KEY_CHILD_LOC_ON, locOn)
+                .putLong(KEY_CHILD_LAST_SEEN_MS, updatedAtMs > 0L ? updatedAtMs : System.currentTimeMillis())
+                .apply();
+    }
+
+    public int getChildBattery() {
+        return prefs.getInt(KEY_CHILD_BATTERY, -1);
+    }
+
+    public boolean isChildGuardOn() {
+        return prefs.getBoolean(KEY_CHILD_GUARD_ON, false);
+    }
+
+    public boolean isChildVpnOn() {
+        return prefs.getBoolean(KEY_CHILD_VPN_ON, false);
+    }
+
+    public boolean isChildLocOn() {
+        return prefs.getBoolean(KEY_CHILD_LOC_ON, false);
+    }
+
+    public long getChildLastSeenMs() {
+        return prefs.getLong(KEY_CHILD_LAST_SEEN_MS, 0L);
     }
 
     public boolean isPaused() {

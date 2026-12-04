@@ -4,13 +4,19 @@ import android.text.TextUtils;
 
 import org.json.JSONObject;
 import org.telegram.custom.familysafety.FamilySafetyConfig;
+import org.telegram.custom.familysafety.blocker.AppMonitorService;
 import org.telegram.custom.familysafety.location.SafeZoneStore;
+import org.telegram.custom.familysafety.location.SafetyLocationService;
+import org.telegram.custom.familysafety.model.AuditLogEntry;
 import org.telegram.custom.familysafety.model.SafetyProtocolMessage;
 import org.telegram.custom.familysafety.notifications.SafetyAlertStore;
+import org.telegram.custom.familysafety.policy.ChildPolicyProfile;
 import org.telegram.custom.familysafety.policy.ChildPolicyStore;
 import org.telegram.custom.familysafety.reports.DailyUsageReporter;
 import org.telegram.custom.familysafety.security.ConsentNotificationHelper;
 import org.telegram.custom.familysafety.security.ConsentSessionManager;
+import org.telegram.custom.familysafety.security.FamilySafetyDatabase;
+import org.telegram.custom.familysafety.webfilter.SafeDnsVpnService;
 import org.telegram.custom.utils.CustomLogger;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
@@ -233,7 +239,7 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
     public void pollPairedPeerForMissedRequests() {
         FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
         long peerUserId = cfg.getPairedPeerUserId();
-        if (!cfg.isChildDevice() || peerUserId == 0L) {
+        if (!cfg.isEnabled() || peerUserId == 0L) {
             return;
         }
         int account = UserConfig.selectedAccount;
@@ -257,9 +263,9 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
 
         TLRPC.TL_messages_search req = new TLRPC.TL_messages_search();
         req.peer = inputPeer;
-        req.q = SafetyProtocolMessage.TAG_REQ;
+        req.q = SafetyProtocolMessage.TAG_PREFIX;
         req.filter = new TLRPC.TL_inputMessagesFilterEmpty();
-        req.limit = 10;
+        req.limit = 15;
 
         ai.getConnectionsManager().sendRequest(req, (response, error) -> {
             if (error != null || !(response instanceof TLRPC.messages_Messages)) {
@@ -277,7 +283,7 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
                     continue;
                 }
                 SafetyProtocolMessage parsed = SafetyProtocolMessage.parse(m.message);
-                if (parsed != null && SafetyProtocolMessage.TAG_REQ.equals(parsed.tag)) {
+                if (parsed != null) {
                     AndroidUtilities.runOnUIThread(() ->
                             handleIncomingProtocol(account, peerUserId, m.id, parsed));
                 }
@@ -408,11 +414,165 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
             if (msgId > 0) {
                 deleteMessageIds(account, senderUserId, Collections.singletonList(msgId), false);
             }
+        } else {
+            // Dedicated feature tags (#fs_pair, #fs_status, #fs_policy, #fs_app, #fs_downtime, #fs_web, #fs_loc, #fs_usage, #fs_notif, #fs_sos)
+            String dedupKey = parsed.tag + ":" + parsed.requestId;
+            if (seenIncomingRequestIds.putIfAbsent(dedupKey, System.currentTimeMillis()) != null) {
+                if (msgId > 0) {
+                    deleteMessageIds(account, senderUserId, Collections.singletonList(msgId), false);
+                }
+                return;
+            }
+            if (msgId > 0) {
+                deleteMessageIds(account, senderUserId, Collections.singletonList(msgId), false);
+            }
+            if (senderUserId == 0L || senderUserId != cfg.getPairedPeerUserId()) {
+                return;
+            }
+
+            boolean isReply = parsed.payload != null && parsed.payload.optBoolean("isReply", false);
+            if (cfg.isChildDevice() && !isReply) {
+                sendAck(senderUserId, parsed);
+                processChildFeatureTag(senderUserId, parsed);
+            } else if (cfg.isParentDevice()) {
+                handleParentTelemetryResponse(senderName, parsed);
+                for (ProtocolEventListener l : eventListeners) {
+                    try {
+                        l.onResponseReceived(parsed);
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         }
+    }
+
+    private void processChildFeatureTag(long parentUserId, SafetyProtocolMessage parsed) {
+        FamilySafetyConfig cfg = FamilySafetyConfig.getInstance();
+        FamilySafetyDatabase db = FamilySafetyDatabase.getInstance();
+        if (cfg.isPaused()) {
+            db.insertAuditLog(
+                    parsed.requestId, parentUserId, parsed.senderDeviceId, parsed.action,
+                    System.currentTimeMillis(), AuditLogEntry.DECISION_PAUSED, 0L,
+                    "Paused: " + parsed.tag
+            );
+            sendFeatureStatusReply(parentUserId, parsed, "paused");
+            return;
+        }
+
+        db.insertAuditLog(
+                parsed.requestId, parentUserId, parsed.senderDeviceId, parsed.action,
+                System.currentTimeMillis(), AuditLogEntry.DECISION_ALLOWED, 0L,
+                "Processed tag " + parsed.tag
+        );
+
+        String tag = parsed.tag;
+        JSONObject payload = parsed.payload != null ? parsed.payload : new JSONObject();
+
+        if (SafetyProtocolMessage.TAG_PAIR.equals(tag) || SafetyProtocolMessage.TAG_STATUS.equals(tag)) {
+            sendChildStatusSnapshot(parentUserId, parsed.requestId);
+        } else if (SafetyProtocolMessage.TAG_POLICY.equals(tag)) {
+            JSONObject policyObj = payload.optJSONObject("policy");
+            if (policyObj != null) {
+                ChildPolicyStore.getInstance().savePolicy(ChildPolicyProfile.fromJson(policyObj));
+            }
+            sendFeatureStatusReply(parentUserId, parsed, "applied");
+        } else if (SafetyProtocolMessage.TAG_APP.equals(tag)) {
+            String pkg = payload.optString("packageName", "");
+            boolean blocked = payload.optBoolean("blocked", false);
+            if (!TextUtils.isEmpty(pkg)) {
+                ChildPolicyStore.getInstance().applyAppBlockToggle(pkg, blocked);
+            }
+            sendFeatureStatusReply(parentUserId, parsed, "applied");
+        } else if (SafetyProtocolMessage.TAG_DOWNTIME.equals(tag)) {
+            ChildPolicyStore.getInstance().applyDowntime(
+                    payload.optBoolean("enabled", false),
+                    payload.optString("start", ""),
+                    payload.optString("end", "")
+            );
+            sendFeatureStatusReply(parentUserId, parsed, "applied");
+        } else if (SafetyProtocolMessage.TAG_WEB.equals(tag)) {
+            JSONObject policyObj = payload.optJSONObject("policy");
+            if (policyObj != null) {
+                ChildPolicyStore.getInstance().savePolicy(ChildPolicyProfile.fromJson(policyObj));
+            } else if (payload.has("domain")) {
+                ChildPolicyStore.getInstance().applyBlockedDomainToggle(
+                        payload.optString("domain", ""),
+                        payload.optBoolean("blocked", true)
+                );
+            } else {
+                ChildPolicyStore.getInstance().applyWebFilter(
+                        payload.optBoolean("webFilterEnabled", true),
+                        payload.optBoolean("strictWebFilter", false)
+                );
+            }
+            sendFeatureStatusReply(parentUserId, parsed, "applied");
+        } else if (SafetyProtocolMessage.TAG_LOC.equals(tag)) {
+            SafetyLocationService.sendImmediateLocation(
+                    ApplicationLoader.applicationContext, parsed.requestId, "on_demand");
+        } else if (SafetyProtocolMessage.TAG_USAGE.equals(tag)) {
+            DailyUsageReporter.sendUsageReportToParent(
+                    ApplicationLoader.applicationContext, parsed.requestId);
+        }
+    }
+
+    private void sendChildStatusSnapshot(long parentUserId, String requestId) {
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("isReply", true);
+            payload.put("status", "online");
+            payload.put("batteryPercent", SafetyLocationService.getBatteryPercent(ApplicationLoader.applicationContext));
+            payload.put("guardOn", AppMonitorService.isRunning());
+            payload.put("vpnOn", SafeDnsVpnService.isRunning());
+            payload.put("locOn", SafetyLocationService.isRunning());
+            payload.put("ageTier", FamilySafetyConfig.getInstance().getAgeTier());
+            payload.put("deviceName", FamilySafetyConfig.getInstance().getDeviceName());
+        } catch (Throwable ignored) {
+        }
+        SafetyProtocolMessage reply = new SafetyProtocolMessage(
+                SafetyProtocolMessage.TAG_STATUS,
+                !TextUtils.isEmpty(requestId) ? requestId : SafetyProtocolMessage.newRequestId(),
+                SafetyProtocolMessage.ACTION_GET_STATUS,
+                FamilySafetyConfig.getInstance().getDeviceId(),
+                "",
+                System.currentTimeMillis(),
+                payload
+        );
+        sendProtocolMessage(parentUserId, reply, false, true, false);
+    }
+
+    private void sendFeatureStatusReply(long parentUserId, SafetyProtocolMessage req, String status) {
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("isReply", true);
+            payload.put("status", status);
+            payload.put("deviceName", FamilySafetyConfig.getInstance().getDeviceName());
+        } catch (Throwable ignored) {
+        }
+        SafetyProtocolMessage reply = new SafetyProtocolMessage(
+                SafetyProtocolMessage.TAG_RES,
+                req.requestId,
+                req.action,
+                FamilySafetyConfig.getInstance().getDeviceId(),
+                req.senderDeviceId,
+                System.currentTimeMillis(),
+                payload
+        );
+        sendProtocolMessage(parentUserId, reply, false, true, false);
     }
 
     private void handleParentTelemetryResponse(String senderName, SafetyProtocolMessage parsed) {
         if (parsed == null || parsed.payload == null) {
+            return;
+        }
+        if (SafetyProtocolMessage.TAG_STATUS.equals(parsed.tag)
+                || SafetyProtocolMessage.TAG_PAIR.equals(parsed.tag)
+                || SafetyProtocolMessage.ACTION_GET_STATUS.equals(parsed.action)
+                || SafetyProtocolMessage.ACTION_PAIR_HANDSHAKE.equals(parsed.action)) {
+            int battery = parsed.payload.optInt("batteryPercent", -1);
+            boolean guardOn = parsed.payload.optBoolean("guardOn", false);
+            boolean vpnOn = parsed.payload.optBoolean("vpnOn", false);
+            boolean locOn = parsed.payload.optBoolean("locOn", false);
+            FamilySafetyConfig.getInstance().saveChildStatus(battery, guardOn, vpnOn, locOn, parsed.timestamp);
             return;
         }
         if (SafetyProtocolMessage.ACTION_USAGE_SUMMARY.equals(parsed.action)) {
