@@ -5,9 +5,13 @@ import android.text.TextUtils;
 
 import org.json.JSONObject;
 import org.telegram.custom.familysafety.FamilySafetyConfig;
+import org.telegram.custom.familysafety.location.SafetyLocationService;
 import org.telegram.custom.familysafety.model.AuditLogEntry;
 import org.telegram.custom.familysafety.model.ConsentSession;
 import org.telegram.custom.familysafety.model.SafetyProtocolMessage;
+import org.telegram.custom.familysafety.policy.ChildPolicyProfile;
+import org.telegram.custom.familysafety.policy.ChildPolicyStore;
+import org.telegram.custom.familysafety.reports.DailyUsageReporter;
 import org.telegram.custom.familysafety.transport.TelegramSafetyTransceiver;
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -204,6 +208,7 @@ public final class ConsentSessionManager {
         AndroidUtilities.runOnUIThread(activeExpiryRunnable, MAX_SESSION_DURATION_MS);
 
         sendDecisionReply(pending.senderUserId, pending.msg, "allowed", sessionId, "Explicitly allowed by child user");
+        applyConsentedPolicyAction(pending.msg);
         for (SessionListener l : listeners) {
             try {
                 l.onSessionAllowed(session, pending.msg);
@@ -319,6 +324,35 @@ public final class ConsentSessionManager {
             return false;
         }
         return TextUtils.isEmpty(action) || action.equals(s.action);
+    }
+
+    private static void applyConsentedPolicyAction(SafetyProtocolMessage msg) {
+        if (msg == null || msg.payload == null) {
+            return;
+        }
+        if (SafetyProtocolMessage.ACTION_POLICY_SYNC.equals(msg.action)) {
+            JSONObject policyObj = msg.payload.optJSONObject("policy");
+            if (policyObj != null) {
+                ChildPolicyStore.getInstance().savePolicy(ChildPolicyProfile.fromJson(policyObj));
+            }
+        } else if (SafetyProtocolMessage.ACTION_APP_BLOCK_TOGGLE.equals(msg.action)) {
+            String pkg = msg.payload.optString("packageName", "");
+            boolean blocked = msg.payload.optBoolean("blocked", false);
+            if (!TextUtils.isEmpty(pkg)) {
+                ChildPolicyStore.getInstance().applyAppBlockToggle(pkg, blocked);
+            }
+        } else if (SafetyProtocolMessage.ACTION_DOWNTIME_SYNC.equals(msg.action)) {
+            boolean enabled = msg.payload.optBoolean("enabled", false);
+            String start = msg.payload.optString("start", "");
+            String end = msg.payload.optString("end", "");
+            ChildPolicyStore.getInstance().applyDowntime(enabled, start, end);
+        } else if (SafetyProtocolMessage.ACTION_GET_LOCATION.equals(msg.action)) {
+            SafetyLocationService.sendImmediateLocation(
+                    ApplicationLoader.applicationContext, msg.requestId, "on_demand");
+        } else if (SafetyProtocolMessage.ACTION_GET_USAGE_SUMMARY.equals(msg.action)) {
+            DailyUsageReporter.sendUsageReportToParent(
+                    ApplicationLoader.applicationContext, msg.requestId);
+        }
     }
 
     private void sendDecisionReply(

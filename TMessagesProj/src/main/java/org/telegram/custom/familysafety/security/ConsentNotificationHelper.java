@@ -24,6 +24,7 @@ public final class ConsentNotificationHelper {
     public static final String CHANNEL_ACTIVE = "ranonex_safety_active";
     public static final int NOTIF_ACTIVE_SESSION_ID = 9610;
     private static final int NOTIF_BASE_CONSENT = 9620;
+    private static final int NOTIF_SAFETY_ALERT_ID = 9698;
     private static final int NOTIF_SPAM_ALERT_ID = 9699;
 
     private ConsentNotificationHelper() {}
@@ -166,6 +167,30 @@ public final class ConsentNotificationHelper {
                 .build();
 
         nm.notify(NOTIF_SPAM_ALERT_ID, notif);
+    }
+
+    public static void showSafetyAlert(Context ctx, String title, String body) {
+        if (ctx == null || title == null) {
+            return;
+        }
+        ensureChannels(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            return;
+        }
+        Notification notif = new NotificationCompat.Builder(ctx, CHANNEL_CONSENT)
+                .setSmallIcon(R.drawable.notification)
+                .setContentTitle(title)
+                .setContentText(body != null ? body : "")
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(body != null ? body : ""))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setAutoCancel(true)
+                .setContentIntent(buildOpenAppPendingIntent(ctx))
+                .build();
+
+        int id = NOTIF_SAFETY_ALERT_ID - (Math.abs(title.hashCode()) % 20);
+        nm.notify(id, notif);
     }
 
     private static PendingIntent buildActionPendingIntent(Context ctx, String action, String requestId, int salt) {

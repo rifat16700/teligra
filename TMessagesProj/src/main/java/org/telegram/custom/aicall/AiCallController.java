@@ -48,9 +48,11 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
 
     public int getAutoAnswerRemainingSec() {
         long deadline = autoAnswerDeadlineMs;
-        if (deadline <= 0L) return 0;
+        if (deadline <= 0L)
+            return 0;
         long rem = deadline - System.currentTimeMillis();
-        if (rem <= 0L) return 0;
+        if (rem <= 0L)
+            return 0;
         return (int) Math.max(1L, (rem + 999L) / 1000L);
     }
 
@@ -61,7 +63,8 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         }
         String mode = config.getCallFilterMode();
         if (AiCallConfig.FILTER_UNKNOWN_ONLY.equals(mode)) {
-            if (userId == 0L) return true;
+            if (userId == 0L)
+                return true;
             return ContactsController.getInstance(account).contactsDict.get(userId) == null;
         }
         if (AiCallConfig.FILTER_EXCEPT_VIP.equals(mode)) {
@@ -81,9 +84,14 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         return state;
     }
 
-    public synchronized void onPreNotificationIncoming(Context context, int account, long userId, long callId, boolean video) {
+    public synchronized void onPreNotificationIncoming(Context context, int account, long userId, long callId,
+            boolean video) {
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(shouldForceJavaAudio());
         AiCallConfig config = AiCallConfig.getInstance();
+        if (!config.isAutoAnswerEnabled()) {
+            CustomLogger.d(TAG, "Auto-answer disabled; skipping pre-notification timer.");
+            return;
+        }
         if (callId != 0L && scheduledCallId == callId && pendingAutoAnswerRunnable != null) {
             return;
         }
@@ -97,11 +105,16 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         state.setMode(AiCallSessionState.Mode.RINGING_TIMER);
 
         TLRPC.User peerUser = org.telegram.messenger.MessagesController.getInstance(account).getUser(userId);
-        String peerName = peerUser != null ? ContactsController.formatName(peerUser.first_name, peerUser.last_name) : "Caller";
+        String peerName = peerUser != null ? ContactsController.formatName(peerUser.first_name, peerUser.last_name)
+                : "Caller";
+        AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.getOwnerData(), peerName);
 
+        scheduleAutoAnswer(context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext,
+                callId, false);
         if (shouldAutoAnswerCaller(account, userId)) {
             AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.buildEffectiveOwnerContext(), peerName);
-            scheduleAutoAnswer(context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext, callId, false);
+            scheduleAutoAnswer(context != null ? context.getApplicationContext() : ApplicationLoader.applicationContext,
+                    callId, false);
         } else {
             autoAnswerDeadlineMs = 0L;
         }
@@ -116,9 +129,13 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     }
 
     public synchronized void onVoipServiceRinging(VoIPService service) {
-        if (service == null) return;
+        if (service == null)
+            return;
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(shouldForceJavaAudio());
         AiCallConfig config = AiCallConfig.getInstance();
+        if (!config.isAutoAnswerEnabled()) {
+            return;
+        }
 
         long callId = service.getCallID();
         int account = service.getAccount();
@@ -141,6 +158,9 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         state.setMode(AiCallSessionState.Mode.RINGING_TIMER);
 
         String peerName = user != null ? ContactsController.formatName(user.first_name, user.last_name) : "Caller";
+        AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.getOwnerData(), peerName);
+
+        scheduleAutoAnswer(service.getApplicationContext(), callId, true);
         if (shouldAutoAnswerCaller(account, userId)) {
             AiAudioBridge.getInstance().prewarmForIncomingCall(state, config.buildEffectiveOwnerContext(), peerName);
             scheduleAutoAnswer(service.getApplicationContext(), callId, true);
@@ -156,7 +176,8 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         String peerName = "Caller";
         if (service != null) {
             long callId = service.getCallID();
-            if (callId != 0L) state.setCallId(callId);
+            if (callId != 0L)
+                state.setCallId(callId);
             state.setAccount(service.getAccount());
             state.setVideo(service.isCallingVideo());
             TLRPC.User user = service.getUser();
@@ -211,7 +232,8 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         String peerName = "Caller";
         if (service != null) {
             long callId = service.getCallID();
-            if (callId != 0L) state.setCallId(callId);
+            if (callId != 0L)
+                state.setCallId(callId);
             state.setAccount(service.getAccount());
             state.setVideo(service.isCallingVideo());
             TLRPC.User user = service.getUser();
@@ -266,7 +288,8 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
             record.startedAtMs = state.getStartedAtMs();
             record.durationSec = durationSec;
             record.handoverCount = memory.getHandoverCount();
-            record.audioFilePath = (recordedFile != null && recordedFile.exists()) ? recordedFile.getAbsolutePath() : "";
+            record.audioFilePath = (recordedFile != null && recordedFile.exists()) ? recordedFile.getAbsolutePath()
+                    : "";
             record.messages = memory.getEntriesSnapshot();
 
             PostCallSummaryGenerator.finalizeAndDispatch(
@@ -275,15 +298,15 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
                     memory.getOwnerPhaseSummaries(),
                     state.getAccount(),
                     state.getCallId(),
-                    state.isRecordingActive()
-            );
+                    state.isRecordingActive());
         }
         state.reset();
         WebRtcAudioManager.setBlacklistDeviceForOpenSLESUsage(shouldForceJavaAudio());
     }
 
     public synchronized void takeOverByOwner() {
-        if (state.getMode() == AiCallSessionState.Mode.IDLE) return;
+        if (state.getMode() == AiCallSessionState.Mode.IDLE)
+            return;
         state.setMode(AiCallSessionState.Mode.OWNER_HANDLING);
         state.setAiActive(false);
         state.setAnonymousListenIn(false);
@@ -293,7 +316,8 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
     }
 
     public synchronized void handoverToAi() {
-        if (state.getMode() == AiCallSessionState.Mode.IDLE) return;
+        if (state.getMode() == AiCallSessionState.Mode.IDLE)
+            return;
         state.setMode(AiCallSessionState.Mode.AI_HANDLING);
         state.setAiActive(true);
         state.setAnonymousListenIn(AiCallConfig.getInstance().isAnonymousListenDefault());
@@ -389,10 +413,14 @@ public final class AiCallController implements AiCallActionBus.CommandListener {
         } else if (AiCallActionBus.ACTION_CANCEL_AUTO_ANSWER.equals(action)) {
             cancelPendingAutoAnswer();
         } else if (AiCallActionBus.ACTION_TOGGLE_LISTEN_IN.equals(action)) {
-            boolean enabled = extras != null ? extras.getBoolean(AiCallActionBus.EXTRA_ENABLED, !state.isAnonymousListenIn()) : !state.isAnonymousListenIn();
+            boolean enabled = extras != null
+                    ? extras.getBoolean(AiCallActionBus.EXTRA_ENABLED, !state.isAnonymousListenIn())
+                    : !state.isAnonymousListenIn();
             setAnonymousListenIn(enabled);
         } else if (AiCallActionBus.ACTION_TOGGLE_RECORDING.equals(action)) {
-            boolean enabled = extras != null ? extras.getBoolean(AiCallActionBus.EXTRA_ENABLED, !state.isRecordingActive()) : !state.isRecordingActive();
+            boolean enabled = extras != null
+                    ? extras.getBoolean(AiCallActionBus.EXTRA_ENABLED, !state.isRecordingActive())
+                    : !state.isRecordingActive();
             setRecordingActive(enabled);
         } else if (AiCallActionBus.ACTION_END_CALL.equals(action)) {
             VoIPService shared = VoIPService.getSharedInstance();

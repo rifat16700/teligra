@@ -20,7 +20,12 @@ public final class FamilySafetyConfig {
     public static final String ROLE_PARENT = "parent";
     public static final String ROLE_CHILD = "child";
 
+    public static final String AGE_TIER_UNDER_12 = "under_12_sandbox";
+    public static final String AGE_TIER_TEEN_13_18 = "teen_13_18_guided";
+    public static final String PLAN_TIER_LABEL = "Free · Limited";
+
     private static final String KEY_ROLE = "fs_role";
+    private static final String KEY_AGE_TIER = "fs_age_tier";
     private static final String KEY_DEVICE_ID = "fs_device_id";
     private static final String KEY_DEVICE_NAME = "fs_device_name";
     private static final String KEY_PAIRED_USER_ID = "fs_paired_user_id";
@@ -80,6 +85,20 @@ public final class FamilySafetyConfig {
 
     public boolean isParentDevice() {
         return ROLE_PARENT.equals(getRole());
+    }
+
+    public String getAgeTier() {
+        String tier = prefs.getString(KEY_AGE_TIER, AGE_TIER_UNDER_12);
+        return AGE_TIER_TEEN_13_18.equals(tier) ? AGE_TIER_TEEN_13_18 : AGE_TIER_UNDER_12;
+    }
+
+    public void setAgeTier(String tier) {
+        String clean = AGE_TIER_TEEN_13_18.equals(tier) ? AGE_TIER_TEEN_13_18 : AGE_TIER_UNDER_12;
+        prefs.edit().putString(KEY_AGE_TIER, clean).apply();
+    }
+
+    public boolean isUnder12Sandbox() {
+        return AGE_TIER_UNDER_12.equals(getAgeTier());
     }
 
     public boolean isEnabled() {

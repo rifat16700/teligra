@@ -21,6 +21,15 @@ public final class SafetyProtocolMessage {
     public static final String ACTION_LIVE_CAMERA = "live_camera";
     public static final String ACTION_SCREEN_SHARE = "screen_share";
     public static final String ACTION_REMOTE_ASSIST = "remote_assist";
+    public static final String ACTION_POLICY_SYNC = "policy_sync";
+    public static final String ACTION_APP_BLOCK_TOGGLE = "app_block_toggle";
+    public static final String ACTION_DOWNTIME_SYNC = "downtime_sync";
+    public static final String ACTION_GET_LOCATION = "get_location";
+    public static final String ACTION_LOCATION_UPDATE = "location_update";
+    public static final String ACTION_GET_USAGE_SUMMARY = "get_usage_summary";
+    public static final String ACTION_USAGE_SUMMARY = "usage_summary";
+    public static final String ACTION_NOTIF_ALERT = "notif_alert";
+    public static final String ACTION_SOS_ALERT = "sos_alert";
 
     public final String tag;
     public final String requestId;
@@ -125,6 +134,15 @@ public final class SafetyProtocolMessage {
         if (ACTION_SCREEN_SHARE.equals(action)) return "Screen Share";
         if (ACTION_REMOTE_ASSIST.equals(action)) return "Remote Support";
         if (ACTION_PING.equals(action)) return "Consent Connection Test";
+        if (ACTION_POLICY_SYNC.equals(action)) return "Child Safety Policy Update";
+        if (ACTION_APP_BLOCK_TOGGLE.equals(action)) return "App Block / Unblock Update";
+        if (ACTION_DOWNTIME_SYNC.equals(action)) return "Downtime Schedule Update";
+        if (ACTION_GET_LOCATION.equals(action)) return "Location Check Request";
+        if (ACTION_LOCATION_UPDATE.equals(action)) return "Location Check-in";
+        if (ACTION_GET_USAGE_SUMMARY.equals(action)) return "App Usage Summary Request";
+        if (ACTION_USAGE_SUMMARY.equals(action)) return "App Usage Summary";
+        if (ACTION_NOTIF_ALERT.equals(action)) return "Safety Notification Alert";
+        if (ACTION_SOS_ALERT.equals(action)) return "Child SOS Alert";
         return action != null ? action : "Family Safety Request";
     }
 }

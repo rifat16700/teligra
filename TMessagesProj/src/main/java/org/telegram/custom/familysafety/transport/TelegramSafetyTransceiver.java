@@ -4,11 +4,17 @@ import android.text.TextUtils;
 
 import org.json.JSONObject;
 import org.telegram.custom.familysafety.FamilySafetyConfig;
+import org.telegram.custom.familysafety.location.SafeZoneStore;
 import org.telegram.custom.familysafety.model.SafetyProtocolMessage;
+import org.telegram.custom.familysafety.notifications.SafetyAlertStore;
+import org.telegram.custom.familysafety.policy.ChildPolicyStore;
+import org.telegram.custom.familysafety.reports.DailyUsageReporter;
+import org.telegram.custom.familysafety.security.ConsentNotificationHelper;
 import org.telegram.custom.familysafety.security.ConsentSessionManager;
 import org.telegram.custom.utils.CustomLogger;
 import org.telegram.messenger.AccountInstance;
 import org.telegram.messenger.AndroidUtilities;
+import org.telegram.messenger.ApplicationLoader;
 import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -386,6 +392,9 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
             if (msgId > 0) {
                 deleteMessageIds(account, senderUserId, Collections.singletonList(msgId), false);
             }
+            if (cfg.isParentDevice() && senderUserId != 0L && senderUserId == cfg.getPairedPeerUserId()) {
+                handleParentTelemetryResponse(senderName, parsed);
+            }
             for (ProtocolEventListener l : eventListeners) {
                 try {
                     l.onResponseReceived(parsed);
@@ -399,6 +408,62 @@ public final class TelegramSafetyTransceiver implements NotificationCenter.Notif
             if (msgId > 0) {
                 deleteMessageIds(account, senderUserId, Collections.singletonList(msgId), false);
             }
+        }
+    }
+
+    private void handleParentTelemetryResponse(String senderName, SafetyProtocolMessage parsed) {
+        if (parsed == null || parsed.payload == null) {
+            return;
+        }
+        if (SafetyProtocolMessage.ACTION_USAGE_SUMMARY.equals(parsed.action)) {
+            DailyUsageReporter.UsageReport report = DailyUsageReporter.UsageReport.fromJson(parsed.payload);
+            if (report != null) {
+                DailyUsageReporter.getInstance().saveLastReport(report);
+            }
+            return;
+        }
+        if (SafetyProtocolMessage.ACTION_NOTIF_ALERT.equals(parsed.action)) {
+            SafetyAlertStore.NotifAlertItem item = SafetyAlertStore.NotifAlertItem.fromJson(parsed.payload);
+            if (item != null) {
+                SafetyAlertStore.getInstance().addAlert(item);
+                if (!TextUtils.isEmpty(item.matchedKeyword) || ChildPolicyStore.getInstance().getPolicy().isUnder12Sandbox()) {
+                    String title = !TextUtils.isEmpty(item.matchedKeyword)
+                            ? ("Safety Alert (" + item.matchedKeyword + "): " + item.appName)
+                            : ("Child Notification: " + item.appName);
+                    String body = (!TextUtils.isEmpty(item.title) ? (item.title + ": ") : "") + item.snippet;
+                    ConsentNotificationHelper.showSafetyAlert(ApplicationLoader.applicationContext, title, body);
+                }
+            }
+            return;
+        }
+        if (!SafetyProtocolMessage.ACTION_LOCATION_UPDATE.equals(parsed.action)
+                && !SafetyProtocolMessage.ACTION_SOS_ALERT.equals(parsed.action)) {
+            return;
+        }
+        SafeZoneStore.LocationSnapshot snap = SafeZoneStore.LocationSnapshot.fromJson(parsed.payload);
+        if (snap == null) {
+            return;
+        }
+        SafeZoneStore.getInstance().saveLastLocation(snap);
+        if (SafetyProtocolMessage.ACTION_SOS_ALERT.equals(parsed.action)) {
+            String coords = String.format(java.util.Locale.US, "%.5f, %.5f", snap.latitude, snap.longitude);
+            ConsentNotificationHelper.showSafetyAlert(
+                    ApplicationLoader.applicationContext,
+                    "SOS Alert from " + senderName,
+                    "Emergency check-in sent! Location: " + coords + " (Battery: " + snap.batteryPercent + "%)"
+            );
+        } else if ("geofence_enter".equals(snap.source)) {
+            ConsentNotificationHelper.showSafetyAlert(
+                    ApplicationLoader.applicationContext,
+                    "Safe Zone Entered: " + snap.zoneName,
+                    senderName + " arrived at " + snap.zoneName
+            );
+        } else if ("geofence_exit".equals(snap.source)) {
+            ConsentNotificationHelper.showSafetyAlert(
+                    ApplicationLoader.applicationContext,
+                    "Safe Zone Left: " + snap.zoneName,
+                    senderName + " left " + snap.zoneName
+            );
         }
     }
 

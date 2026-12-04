@@ -52,6 +52,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- CUSTOM_HOOK_START -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- CUSTOM_HOOK_END -->
     <uses-permission android:name="android.permission.USE_FINGERPRINT" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -93,6 +97,12 @@
             <action android:name="android.intent.action.VIEW"/>
             <data android:scheme="ton"/>
         </intent>
+        <!-- CUSTOM_HOOK_START -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- CUSTOM_HOOK_END -->
     </queries>
 
     <application
@@ -704,6 +714,60 @@
         <receiver
             android:name="org.telegram.custom.familysafety.security.ConsentActionReceiver"
             android:exported="false" />
+        <service
+            android:name="org.telegram.custom.familysafety.blocker.AppMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Child Safety screen-time and app guard monitoring" />
+        </service>
+        <activity
+            android:name="org.telegram.custom.familysafety.blocker.AppBlockOverlayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Light.NoTitleBar" />
+        <activity
+            android:name="org.telegram.custom.familysafety.blocker.KidsLauncherActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Light.NoTitleBar" />
+        <service
+            android:name="org.telegram.custom.familysafety.webfilter.SafeDnsVpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Child Safety local DNS website filter" />
+        </service>
+        <service
+            android:name="org.telegram.custom.familysafety.location.SafetyLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <service
+            android:name="org.telegram.custom.familysafety.notifications.ChildNotificationMonitorService"
+            android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="org.telegram.custom.familysafety.admin.FamilyDeviceAdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/family_safety_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
         <!-- CUSTOM_HOOK_END -->
 
 <!--        <receiver android:name=".FeedWidgetProvider">-->
